@@ -50,10 +50,11 @@ Git:
 - **clang-tidy must report 0 findings** (findings are errors). Suppress only with
   `NOLINT(<check>)` plus the reason in a comment. Run clang-format on every changed file.
 
-## Build and test (this machine)
+## Build and test
 
 Windows tools: Qt 6.12.0 in `C:\Qt`, Qt Creator 20, VS 2026 (MSVC), Qt's CMake 3.30 and Ninja
-in `C:\Qt\Tools`. Command-line builds need the MSVC environment:
+in `C:\Qt\Tools`. The paths below are these tools' default install locations; check them on a
+new machine. Command-line builds need the MSVC environment:
 
 ```bat
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" x64
@@ -70,7 +71,9 @@ cmake --preset windows-noui-debug && cmake --build --preset windows-noui-debug &
   compiler flags (no `/EHsc`) - fix that with `cmake --preset <name> --fresh`.
 
 **Linux** (WSL distro `Ubuntu-26.04`, GCC 15, CMake 4.2):
-`wsl -d Ubuntu-26.04 -- bash -lc "cd /mnt/c/Users/roman/source/repos/MyMoney && cmake --preset linux-noui-debug && cmake --build --preset linux-noui-debug && ctest --preset linux-noui-debug"`.
+from the repository root in PowerShell,
+`wsl -d Ubuntu-26.04 --cd "$PWD" -- bash -lc "cmake --preset linux-noui-debug && cmake --build --preset linux-noui-debug && ctest --preset linux-noui-debug"`
+(`--cd` needs an absolute Windows path; WSL maps it to `/mnt/c/...`).
 Start `wsl` with a timeout (`Start-Process ... WaitForExit`): a distro waiting for input
 blocks every command.
 
