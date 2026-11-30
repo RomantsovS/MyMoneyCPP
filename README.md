@@ -75,12 +75,12 @@ Versions used during development:
 
 | Tool | Version |
 |---|---|
-| Qt | 6.12.0 (MSVC 2022 64-bit, Android arm64-v8a and x86_64) |
-| Qt Creator | 20.0.2 |
+| Qt | 6.12.1 (MSVC 2022 64-bit, Android arm64-v8a and x86_64) |
+| Qt Creator | 21.0.0 |
 | CMake / Ninja | 3.30 or newer / 1.12 (shipped with the Qt installer) |
 | Windows compiler | MSVC from Visual Studio 2026 |
 | Linux compiler | GCC 15 (Ubuntu 26.04) |
-| Android | JDK 17, SDK platform 37, NDK 27.2.12479018 |
+| Android | JDK 17, SDK platform 37, NDK 30.0.16248370 (the NDK Qt 6.12.1 is built with) |
 
 GoogleTest 1.18.0 is downloaded automatically by CMake.
 
@@ -90,9 +90,9 @@ GoogleTest 1.18.0 is downloaded automatically by CMake.
 
 Open `CMakeLists.txt` in Qt Creator and select the kits:
 
-- *Desktop Qt 6.12.0 MSVC2022 64bit* — daily development, tests, debugging;
-- *Qt 6.12.0 for Android x86_64* — the emulator;
-- *Qt 6.12.0 for Android arm64-v8a* — a phone.
+- *Desktop Qt 6.12.1 MSVC2022 64bit* — daily development, tests, debugging;
+- *Qt 6.12.1 for Android x86_64* — the emulator;
+- *Qt 6.12.1 for Android arm64-v8a* — a phone.
 
 Android builds are done only through Qt Creator kits.
 
@@ -120,14 +120,14 @@ With Qt, add a local, git-ignored `CMakeUserPresets.json` that tells CMake where
       "name": "local-windows-debug",
       "inherits": "windows-debug",
       "binaryDir": "${sourceDir}/build/windows-debug",
-      "cacheVariables": { "CMAKE_PREFIX_PATH": "C:/Qt/6.12.0/msvc2022_64" }
+      "cacheVariables": { "CMAKE_PREFIX_PATH": "C:/Qt/6.12.1/msvc2022_64" }
     },
     {
       "name": "local-windows-release",
       "inherits": "windows-release",
       "binaryDir": "${sourceDir}/build/windows-release",
       "installDir": "${sourceDir}/dist/windows-release",
-      "cacheVariables": { "CMAKE_PREFIX_PATH": "C:/Qt/6.12.0/msvc2022_64" }
+      "cacheVariables": { "CMAKE_PREFIX_PATH": "C:/Qt/6.12.1/msvc2022_64" }
     }
   ],
   "buildPresets": [

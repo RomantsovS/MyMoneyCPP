@@ -30,8 +30,8 @@
 param(
     # An adb serial ("adb devices"); may be omitted when only one is attached.
     [string]$Device,
-    # The APK to install; by default Qt Creator's debug build for the
-    # device's ABI.
+    # The APK to install; by default the newest of Qt Creator's debug builds
+    # (any Qt version) for the device's ABI.
     [string]$Apk,
     # Test the installed app as it is.
     [switch]$NoInstall,
@@ -279,7 +279,11 @@ $modes = switch ($Back) {
 if (-not $NoInstall) {
     if (-not $Apk) {
         $abi = "$(Invoke-Adb shell getprop ro.product.cpu.abi)".Trim() -replace '-', '_'
-        $Apk = Join-Path $Root "build\Qt_6_12_0_for_Android_${abi}_Debug\src\app\android-build-mymoney_app\mymoney_app.apk"
+        # Qt Creator names the build folder after the kit, e.g. Qt_6_12_1_for_Android_x86_64_Debug.
+        $pattern = Join-Path $Root "build\Qt_*_for_Android_${abi}_Debug\src\app\android-build-mymoney_app\mymoney_app.apk"
+        $newest = Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $Apk = if ($newest) { $newest.FullName } else { $pattern }
     }
     if (-not (Test-Path $Apk)) { throw "No APK at $Apk - build it in Qt Creator or pass -Apk." }
     Write-Host "Installing $Apk ($((Get-Item $Apk).LastWriteTime)) on $Device; the app's data is kept."

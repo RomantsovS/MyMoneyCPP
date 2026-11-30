@@ -52,7 +52,7 @@ Git:
 
 ## Build and test
 
-Windows tools: Qt 6.12.0 in `C:\Qt`, Qt Creator 20, VS 2026 (MSVC), Qt's CMake 3.30 and Ninja
+Windows tools: Qt 6.12.1 in `C:\Qt`, Qt Creator 21, VS 2026 (MSVC), Qt's CMake 3.30 and Ninja
 in `C:\Qt\Tools`. The paths below are these tools' default install locations; check them on a
 new machine. Command-line builds need the MSVC environment:
 
@@ -65,10 +65,13 @@ cmake --preset windows-noui-debug && cmake --build --preset windows-noui-debug &
 - `windows-noui-debug`: core, storage, CLI and all tests, without Qt (fastest check).
 - `local-windows-debug` / `local-windows-release`: with Qt; defined in the git-ignored
   `CMakeUserPresets.json` (Qt path). `--target install` creates a runnable `dist/<preset>/`.
-- From the PowerShell tool, run the lines above through one `cmd /c "... && ..."`, with
-  `C:\Program Files (x86)\Microsoft Visual Studio\Installer` prepended to `PATH`: without
-  it `vcvarsall.bat` cannot find `vswhere.exe`, and the failed configure then caches empty
-  compiler flags (no `/EHsc`) - fix that with `cmake --preset <name> --fresh`.
+- From the PowerShell tool: first prepend Qt's CMake and Ninja and
+  `C:\Program Files (x86)\Microsoft Visual Studio\Installer` to `$env:PATH` in PowerShell,
+  then run `cmd /c "call ...vcvarsall.bat x64 && cmake ... && ..."`. Without the Installer
+  folder `vcvarsall.bat` cannot find `vswhere.exe`. Do not put `set PATH=...;%PATH%` inside
+  that one line: cmd expands `%PATH%` when it reads the line, before vcvarsall runs, so MSVC
+  drops out of `PATH` and CMake finds no compiler. A failed configure caches the broken
+  compiler setup (e.g. no `/EHsc`) - fix that with `cmake --preset <name> --fresh`.
 
 **Linux** (WSL distro `Ubuntu-26.04`, GCC 15, CMake 4.2):
 from the repository root in PowerShell,
@@ -77,16 +80,16 @@ from the repository root in PowerShell,
 Start `wsl` with a timeout (`Start-Process ... WaitForExit`): a distro waiting for input
 blocks every command.
 
-**Android** builds normally run in Qt Creator (kits `Qt 6.12.0 for Android arm64-v8a` for
+**Android** builds normally run in Qt Creator (kits `Qt 6.12.1 for Android arm64-v8a` for
 the Pixel 6, `x86_64` for the emulator AVDs `Emulator_Pixel6` (3-button navigation) and
 `Emulator_Pixel6_Gestures` (gesture navigation, like the phone)). From the terminal, reuse Qt Creator's
 build folder; it uses the NMake/JOM generator:
 
 ```bat
 set PATH=C:\Qt\Tools\QtCreator\bin\jom;C:\Qt\Tools\CMake_64\bin;%PATH%
-cmake -S . -B build\Qt_6_12_0_for_Android_arm64_v8a_Debug
-cmake --build build\Qt_6_12_0_for_Android_arm64_v8a_Debug --target mymoney_app
-cmake --build build\Qt_6_12_0_for_Android_arm64_v8a_Debug --target apk
+cmake -S . -B build\Qt_6_12_1_for_Android_arm64_v8a_Debug
+cmake --build build\Qt_6_12_1_for_Android_arm64_v8a_Debug --target mymoney_app
+cmake --build build\Qt_6_12_1_for_Android_arm64_v8a_Debug --target apk
 ```
 
 `mymoney_app` builds only the native library; the `apk` target packages it

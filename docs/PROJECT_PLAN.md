@@ -71,9 +71,9 @@ since 2012 is migrated from the old app.
 
 | Platform | Frontend | Role | Kit / toolchain | Device |
 |---|---|---|---|---|
-| **Android arm64** | Qt Quick UI | main daily use | `Qt 6.12.0 for Android arm64-v8a` | physical Pixel 6 (Android 17, API 37) |
-| Android x86_64 | Qt Quick UI | fast testing on PC | `Qt 6.12.0 for Android x86_64` | emulator `Emulator_Pixel6` (API 37) |
-| **Windows x64** | CLI + Qt Quick UI | main *development* platform | MSVC (VS 2026) + Qt 6.12.0 | local PC |
+| **Android arm64** | Qt Quick UI | main daily use | `Qt 6.12.1 for Android arm64-v8a` | physical Pixel 6 (Android 17, API 37) |
+| Android x86_64 | Qt Quick UI | fast testing on PC | `Qt 6.12.1 for Android x86_64` | emulators `Emulator_Pixel6`, `Emulator_Pixel6_Gestures` (API 37) |
+| **Windows x64** | CLI + Qt Quick UI | main *development* platform | MSVC (VS 2026) + Qt 6.12.1 | local PC |
 | **Linux x64** | CLI + Qt Quick UI | portability | GCC 15 + Qt 6.12 in WSL (Ubuntu 26.04 LTS) | WSL / WSLg |
 
 Android: Qt 6.12 defaults — **minSdk 28** (Android 9), **targetSdk 37** (Android 17). Kept as is.
@@ -275,29 +275,30 @@ to map familiar concepts:
 
 ## 5. Development environment and tools
 
-Installed and verified (2026-10-12/13):
+Installed and verified (2026-10-12/13); the work moved to a second PC on 2026-11-30, and the
+versions below are the ones there (the first PC's versions are in brackets):
 
 | Tool | Version | Purpose |
 |---|---|---|
 | Windows 11 | 10.0.26200 | host OS — all development happens here |
-| Qt | **6.12.0** (MSVC 2022 x64, Android arm64/x86_64; MinGW, armv7, x86 installed but unused) | UI framework |
-| Qt Creator | **20.0.2** | IDE, debugger, Android deployment |
-| MSVC | Visual Studio Community 2026 (18.1) | desktop compiler |
+| Qt | **6.12.1** [6.12.0] (MSVC 2022 x64, Android arm64/x86_64; MinGW, armv7, x86 installed but unused) | UI framework |
+| Qt Creator | **21.0.0** [20.0.2] | IDE, debugger, Android deployment |
+| MSVC | Visual Studio Community 2026 (18.12, MSVC 19.52) [18.1] | desktop compiler |
 | CDB | Windows Kits 10 | desktop debugger |
 | CMake / Ninja (Windows) | **3.30.5** / **1.12.1** from the Qt installer (`C:\Qt\Tools`) — used by Qt Creator. Visual Studio also bundles CMake **4.3.1**. None of them is on `PATH`. The project uses Qt's CMake; minimum 3.30 (ADR-0011) | build system |
-| JDK | Temurin 17.0.20 | Android build (Gradle) |
-| Android SDK | platform 37, build-tools, cmdline-tools 23.0, emulator | Android build & run |
-| Android NDK | 27.2.12479018 (clang 18.0.3, libc++) | Android C++ compiler |
-| Android emulator | AVD `Emulator_Pixel6` (renamed from `Pixel6` 2026-10-25), API 37, x86_64, host GPU, WHPX | testing on PC |
-| Git | 2.54 · GitHub `RomantsovS/MyMoneyCPP` | version control |
-| WSL2 | **Ubuntu 26.04.1 LTS** (distro `Ubuntu-26.04`, installed 2026-10-16, replaces 24.04), systemd, WSLg; Git 2.53, GCC **15.2**, CMake **4.2.3**, Ninja 1.13.2 (installed; M2 builds and tests pass there) | Linux builds |
+| JDK | Temurin 17.0.21 [17.0.20] | Android build (Gradle) |
+| Android SDK | platform 37, build-tools 37.0.0, cmdline-tools 23.0, emulator 37.3.10 | Android build & run |
+| Android NDK | **30.0.16248370** (clang 21, libc++; the NDK Qt 6.12.1 is built with) [27.2.12479018] | Android C++ compiler |
+| Android emulator | AVDs `Emulator_Pixel6` (3-button navigation; renamed from `Pixel6` 2026-10-25) and `Emulator_Pixel6_Gestures` (gestures), Pixel 6 profile, API 37 Google Play image, x86_64, host GPU, WHPX | testing on PC |
+| Git | 2.56 [2.54] · GitHub `RomantsovS/MyMoneyCPP` | version control |
+| WSL2 | *not yet set up on the second PC.* First PC: **Ubuntu 26.04.1 LTS** (distro `Ubuntu-26.04`, installed 2026-10-16, replaces 24.04), systemd, WSLg; Git 2.53, GCC **15.2**, CMake **4.2.3**, Ninja 1.13.2 (installed; M2 builds and tests pass there) | Linux builds |
 
 To set up later:
 
 | Tool | When | Purpose |
 |---|---|---|
 | `.clang-format`, `.clang-tidy` | M0 | formatting, naming, static analysis (ADR-0008) |
-| `qmllint`, `qmlformat` | M4 | QML checks (in `C:\Qt\6.12.0\msvc2022_64\bin`) |
+| `qmllint`, `qmlformat` | M4 | QML checks (in `C:\Qt\6.12.1\msvc2022_64\bin`) |
 | DB Browser for SQLite *(optional)* | M2 | inspect the database file |
 | Build tools + Qt 6.12 in WSL (Ubuntu 26.04) | M10 | Linux build |
 
@@ -697,7 +698,7 @@ when M7f starts.
 | Import mismatches (14 years of edge cases) | wrong balances | compare balances per account and date with the old app (M8) |
 | Exchange-rate precision and missing rates | wrong converted totals | exact arithmetic, clear "latest rate on or before" rule, tests (M7a) |
 | Tooling breaks after updates (already happened once) | lost evenings | pin versions in README; update deliberately |
-| Qt 6.12.0 is a fresh `.0` release | small bugs | update to 6.12.x patch releases |
+| Qt 6.12.0 is a fresh `.0` release | small bugs | update to 6.12.x patch releases (6.12.1 since 2026-11-30) |
 | Scope creep | never reach daily use | strict MVP (section 3.1) |
 | Code is written faster than it is understood | nothing is learned | design discussion before code, walkthrough after (section 0) |
 
