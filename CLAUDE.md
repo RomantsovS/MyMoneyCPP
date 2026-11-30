@@ -92,6 +92,22 @@ cmake --build build\Qt_6_12_1_for_Android_arm64_v8a_Debug --target mymoney_app
 cmake --build build\Qt_6_12_1_for_Android_arm64_v8a_Debug --target apk
 ```
 
+If the folder does not exist yet (Qt Creator has not built that kit), create it the way Qt
+Creator would, so it can take the folder over later. For the emulator use `android_x86_64` and
+`..._x86_64_Debug`:
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-17.0.21.10002-hotspot
+set ANDROID_SDK_ROOT=%LOCALAPPDATA%\Android\Sdk
+C:\Qt\6.12.1\android_arm64_v8a\bin\qt-cmake.bat -S . -B build\Qt_6_12_1_for_Android_arm64_v8a_Debug ^
+  -G "NMake Makefiles JOM" -DCMAKE_BUILD_TYPE=Debug -DQT_USE_TARGET_ANDROID_BUILD_DIR:BOOL=ON ^
+  -DQT_HOST_PATH=C:/Qt/6.12.1/msvc2022_64 -DANDROID_SDK_ROOT=%ANDROID_SDK_ROOT% ^
+  -DANDROID_NDK_ROOT=%ANDROID_SDK_ROOT%\ndk\30.0.16248370 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+```
+
+Without `QT_USE_TARGET_ANDROID_BUILD_DIR` (Qt Creator always passes it) the APK goes to
+`src\app\android-build\` instead of the path below, and the back test does not find it.
+
 `mymoney_app` builds only the native library; the `apk` target packages it
 (`src\app\android-build-mymoney_app\mymoney_app.apk`). Gradle leaves a daemon running that
 keeps output pipes open: do not wait on piped Gradle output; check for the `.apk` file instead.
