@@ -23,6 +23,8 @@ add_library(mymoney_core STATIC
   money.h
   operation.cpp
   operation.h
+  rate_feed.cpp
+  rate_feed.h
   strong_id.h
   validation.cpp
   validation.h
@@ -46,6 +48,8 @@ add_library(mymoney_core STATIC
   services/conversion_service.h
   services/operation_service.cpp
   services/operation_service.h
+  services/rate_update_service.cpp
+  services/rate_update_service.h
 )
 add_library(mymoney::core ALIAS mymoney_core)
 

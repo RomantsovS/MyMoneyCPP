@@ -16,9 +16,12 @@ add_executable(mymoney_core_tests
   core/money_test.cpp
   core/operation_draft_test.cpp
   core/operation_service_test.cpp
+  core/rate_feed_test.cpp
+  core/rate_update_service_test.cpp
   core/version_test.cpp
 
   core/fakes/in_memory_repositories.h
+  core/rate_feed_samples.h
   core/services_test_base.h
   core/test_util.h
 )
