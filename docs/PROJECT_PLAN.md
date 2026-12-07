@@ -1,6 +1,6 @@
 # MyMoney — Project Plan and System Design
 
-> **Status:** draft v0.12 · 2026-12-07
+> **Status:** draft v0.13 · 2026-12-07
 > **Type:** personal learning project
 >
 > This document is a *living plan*. Update it when a decision is made or a milestone is finished.
@@ -561,14 +561,17 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 
 ### M7b — Operation form: exchange rate and balance check
 - **Build:** cross-currency transfers show the rate; amount out, amount in and rate are
-  linked (the two last edited are kept, the third is calculated; either direction, e.g.
-  `1 USD = x EUR` or `1 EUR = x USD`), pre-filled with the market rate; the stored truth stays
-  the two amounts. A warning, with confirmation, when an expense or transfer would take an
-  account below zero on any day from its date on.
-- **Learn:** linked form fields without update loops, decimal input, running balances in SQL.
+  linked (the two last edited are kept, the third is calculated), pre-filled with the
+  market rate; the rate reads in its ≥ 1 direction, with a flip button; the stored truth
+  stays the two amounts. Accounts get a setting "may go below zero" (credit cards, loans);
+  for the others a warning, with confirmation, when a change would take the account below
+  zero on any day from its date on. CLI: `transfer --rate`, warnings after saving,
+  `account set --below-zero`.
+- **Learn:** linked form fields without update loops, decimal input, running balances in SQL
+  (window functions).
 - **Done when:** a cross-currency transfer is entered from an amount and a rate in either
   direction, and gives the same amounts as the old app.
-- **Decisions:** D29.
+- **Decisions:** D29 ✔ — design in [ADR-0021](adr/0021-transfer-rate-and-balance-check.md).
 
 ### M7c — Refunds
 - **Build:** a new operation type `refund`: one positive movement on one of your accounts
@@ -666,7 +669,7 @@ settings page (first setting: turning off the rate download on app start — ADR
 | D26 | Entering operations in the UI | M5 | ☑ one form, defaults from the data, recent categories — [ADR-0017](adr/0017-entering-operations-ui.md) |
 | D27 | Category screens | M5b | ☑ list, add, rename; also from the operation form — [ADR-0018](adr/0018-category-screens.md) |
 | D28 | Journal: browsing, editing, deleting | M6 | ☑ month pages, SQL filters incl. comment `LIKE`, archived frozen — [ADR-0019](adr/0019-journal.md) |
-| D29 | Rate in transfers, balance check | M7b | ◐ linked amount/rate fields; warn and confirm below zero |
+| D29 | Rate in transfers, balance check | M7b | ☑ two last edited of amount out / in / rate kept, market rate pre-filled, rate ≥ 1 with flip; accounts may be allowed below zero, others warn and confirm — [ADR-0021](adr/0021-transfer-rate-and-balance-check.md) |
 | D30 | Refunds | M7c | ◐ refund type, linked to its expense, counted on its own date |
 | D31 | People, debts, joint expenses | M7d | ◐ debts are accounts per person and currency; joint expense = one operation |
 | D32 | Labels | M7e | ◐ label catalogue, many-to-many |
@@ -692,10 +695,9 @@ accounts (D31). Already decided: level-3 categories are merged into their parent
 Open: when to add the Russian translation (Qt Linguist), and how the core's English error
 messages get translated texts.
 
-**D29–D32 (M7b–M7e).** The direction was decided on 2026-10-27 (rate fields linked in the
-form, a warning below zero, refunds linked to their expense and counted on their own date,
-debts as accounts per person and currency, a label catalogue); each gets its ADR when its
-milestone starts. D30 and D31 amend ADR-0006: a refund is a positive movement with an
+**D30–D32 (M7c–M7e).** The direction was decided on 2026-10-27 (refunds linked to their
+expense and counted on their own date, debts as accounts per person and currency, a label
+catalogue); each gets its ADR when its milestone starts. D30 and D31 amend ADR-0006: a refund is a positive movement with an
 expense category; a joint expense has a movement per person, each with the category.
 
 **D33 — Income/expense report (M7f).** Per currency, by category tree (ADR-0004); details
