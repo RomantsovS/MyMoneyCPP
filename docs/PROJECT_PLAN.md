@@ -1,6 +1,6 @@
 # MyMoney — Project Plan and System Design
 
-> **Status:** draft v0.10 · 2026-10-27
+> **Status:** draft v0.11 · 2026-12-07
 > **Type:** personal learning project
 >
 > This document is a *living plan*. Update it when a decision is made or a milestone is finished.
@@ -182,7 +182,7 @@ their unit tests build without Qt; only `mymoney_ui_tests` needs Qt (ADR-0016).
 | **core** | value types (`Money`, `CurrencyCode`), entities, business rules (operation shapes, category depth, archived accounts), repository *interfaces*, services (posting, balances, reports, conversion) | SQL, Qt, file paths, I/O | GoogleTest with in-memory fake repositories |
 | **storage** | SQLite C++ wrapper (connection, statements, transactions), repository implementations, migrations | business rules, Qt | GoogleTest against SQLite `:memory:` |
 | **cli** | command parsing, text output, 1C import command | business rules, SQL | GoogleTest for parsing; manual use |
-| **ui** | QML; C++ list models and form controllers that call services | SQL, business rules | manual; later Qt Quick Test |
+| **ui** | QML; C++ list models and form controllers that call services; thin transports for `core` (the rate download with Qt Network, ADR-0020) | SQL, business rules | `mymoney_ui_tests` (ADR-0016) |
 | **app** | `main()`: open DB, create services, start QML engine | anything else | — |
 
 ### 4.3 Domain model
@@ -233,6 +233,9 @@ accessed through an **own C++23 wrapper** over the C API. No Qt SQL.
 - **Integrity:** `PRAGMA foreign_keys = ON`; posting an operation is one SQL transaction.
 - **Money:** `INTEGER` minor units. **Never** `REAL`/`double`. Exchange rates: exact
   integer-scaled values.
+- **Settings:** user preferences (the display currency, later the settings page) are rows
+  of a `setting` table, so the database backup keeps them and the CLI sees them
+  (ADR-0020). `QSettings` only for what belongs to one device.
 
 ### 4.5 QML ↔ C++ integration
 
@@ -320,6 +323,8 @@ To set up later:
 | **GoogleTest / GoogleMock** | tests | CMake `FetchContent`, pinned tag (ADR-0003) |
 | Command-line parser | `cli` | none: hand-written instead (D22, ADR-0014) |
 | Qt Core, Qml, Quick, Quick Controls | `ui`, `app` | Qt installer |
+| Qt Network | `ui` (rate download, transport only — ADR-0020) | Qt installer |
+| `android_openssl` (KDAB) | `app` on Android (HTTPS) | CMake `FetchContent`, pinned (ADR-0020) |
 | Qt Graphs *(later)* | `ui` | Qt installer |
 | Qt Linguist tools *(later)* | `ui` | Qt installer |
 
@@ -536,12 +541,14 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 
 ### M7a — Exchange rates and balances in a chosen currency
 - **Build:** exchange rates from the ECB (default) and the CBR (RUB, KZT), manual rates
-  (USDT); exact conversion along chains of rates; the Accounts total in a display currency;
-  an Exchange rates page; currency codes of 3–5 letters; `rate` CLI commands (file import).
-- **Learn:** exact decimal arithmetic (128-bit intermediates), interfaces for external
-  services (`RateSource`), HTTP with Qt Network, TLS on Android, parsing a provider's format.
+  (USDT), with a rate source per currency (Auto, ECB, CBR, Manual, Off); exact conversion
+  along chains of rates; the Accounts total in a display currency; a Currencies page;
+  settings in the database; currency codes of 3–5 letters; `rate` CLI commands (file import).
+- **Learn:** exact decimal arithmetic (128-bit intermediates), keeping an external
+  service's rules in pure C++ with Qt Network only as transport, TLS on Android, parsing a
+  provider's format.
 - **Done when:** the Accounts page shows a correct total in any of your currencies.
-- **Decisions:** D21 — design in [ADR-0020](adr/0020-exchange-rates.md).
+- **Decisions:** D21 ✔ — design in [ADR-0020](adr/0020-exchange-rates.md).
 
 ### M7b — Operation form: exchange rate and balance check
 - **Build:** cross-currency transfers show the rate; amount out, amount in and rate are
@@ -611,7 +618,8 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 - **Done when:** every push is built and tested automatically.
 
 ### Later
-Balance history, charts, recurring operations, PIN lock, sync (D14), translations (D19).
+Balance history, charts, recurring operations, PIN lock, sync (D14), translations (D19), a
+settings page (first setting: turning off the rate download on app start — ADR-0020).
 
 ---
 
@@ -641,7 +649,7 @@ Balance history, charts, recurring operations, PIN lock, sync (D14), translation
 | D18 | Name, package ID, repo | M0 | ☑ [ADR-0005](adr/0005-android-package-id.md) |
 | D19 | UI language(s) | M4 | ◐ English now (`qsTr()`), Russian translation later — [ADR-0016](adr/0016-first-ui-accounts.md) |
 | D20 | How to record decisions | M0 | ☑ ADRs — [ADR-0001](adr/0001-record-decisions-as-adrs.md) |
-| D21 | Exchange rates and conversion | M7a | ◐ proposed: ECB default, CBR for RUB/KZT, manual USDT — [ADR-0020](adr/0020-exchange-rates.md) (supersedes ADR-0009) |
+| D21 | Exchange rates and conversion | M7a | ☑ rate source per currency, *Auto* = ECB first, then CBR; manual USDT; exact chains through EUR; settings in SQLite; Qt Network only as transport — [ADR-0020](adr/0020-exchange-rates.md) (supersedes ADR-0009) |
 | D22 | CLI argument parsing | M3 | ☑ hand-written parser + command table — [ADR-0014](adr/0014-cli-design.md) |
 | D23 | Logging in pure C++ layers | M1 | ☑ none; frontends log — [ADR-0012](adr/0012-domain-model.md) |
 | D24 | Build system and M0 skeleton | M0 | ☑ [ADR-0011](adr/0011-build-system-and-skeleton.md) |
@@ -667,17 +675,13 @@ a small server. The ids are INTEGER (D4, ADR-0012); merging data from two device
 an extra `uuid` column.
 
 **D15 — Import from the 1C app (M8).** Export format (JSON is probably the easiest to write
-in 1C), exchange-rate history, mapping the old debt operations and joint expenses onto debt
+in 1C), exchange-rate history (RUB-quoted, onto ADR-0020's EUR-rooted chains), mapping the old debt operations and joint expenses onto debt
 accounts (D31). Already decided: level-3 categories are merged into their parents
 (ADR-0006); labels are imported into the label catalogue (D32).
 
 **D19 — UI language (later).** The UI is English with every string in `qsTr()` (ADR-0016).
 Open: when to add the Russian translation (Qt Linguist), and how the core's English error
 messages get translated texts.
-
-**D21 — Exchange rates (M7a).** Proposed in ADR-0020, waiting for review: ECB by default,
-CBR for RUB and KZT, manual rates for USDT; exact conversion along chains of rates; currency
-codes of 3–5 letters; the CLI imports rate files.
 
 **D29–D32 (M7b–M7e).** The direction was decided on 2026-10-27 (rate fields linked in the
 form, a warning below zero, refunds linked to their expense and counted on their own date,

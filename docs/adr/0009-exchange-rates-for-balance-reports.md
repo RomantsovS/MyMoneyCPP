@@ -1,6 +1,7 @@
 # ADR-0009: Exchange rates for balance reports
 
-- **Status:** Proposed · 2026-10-13, updated 2026-10-16 — one open question (rate source)
+- **Status:** Superseded by [ADR-0020](0020-exchange-rates.md) · 2026-12-07 (proposed
+  2026-10-13, updated 2026-10-16)
 - **Plan item:** D21
 - **Amends:** ADR-0004 (which said "no conversion in the MVP")
 
