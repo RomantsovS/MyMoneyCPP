@@ -1,4 +1,5 @@
-# Third-party dependencies, pinned to exact versions (ADR-0011, ADR-0013).
+# Third-party dependencies, pinned to exact versions (ADR-0011, ADR-0013,
+# ADR-0020).
 
 include(FetchContent)
 
@@ -44,4 +45,19 @@ if(MYMONEY_BUILD_TESTS)
     # apply to them.
     SYSTEM)
   FetchContent_MakeAvailable(googletest)
+endif()
+
+# --- android_openssl (the app on Android) -------------------------------------
+# HTTPS on Android: Qt Network loads OpenSSL at run time, and Android has none
+# for apps, so KDAB's prebuilt libraries are packaged into the APK (ADR-0020).
+# Windows uses Schannel and Linux the system's OpenSSL. Only declared here, so
+# every pin is in this file: src/app makes it available once Qt is found (its
+# script picks the OpenSSL version by Qt's). A 61 MB download, once per build
+# folder; for a local copy (e.g. <android sdk>/android_openssl, installed by
+# Qt Creator) configure with -DFETCHCONTENT_SOURCE_DIR_ANDROID_OPENSSL=<path>.
+if(ANDROID)
+  FetchContent_Declare(android_openssl
+    URL https://github.com/KDAB/android_openssl/archive/b71f1470962019bd89534a2919f5925f93bc5779.zip
+    URL_HASH SHA256=9277d62ecdb4809801e2c369e0a639c154e0d9137e8d60863b44bf07d16ed5b3
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
 endif()

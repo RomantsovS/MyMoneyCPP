@@ -36,16 +36,11 @@ target_link_libraries(mymoney_app PRIVATE
 
 mymoney_target_defaults(mymoney_app)
 
-# Deployment (desktop): "cmake --install" creates a self-contained folder with
-# MyMoney + Qt libraries, plugins and the QML modules it imports, so it runs
-# without Qt on PATH. Android packages are built by androiddeployqt instead.
-if(NOT ANDROID)
-  install(TARGETS mymoney_app
-    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
-    BUNDLE DESTINATION .)
-
-  qt_generate_deploy_qml_app_script(
-    TARGET mymoney_app
-    OUTPUT_SCRIPT mymoney_deploy_script)
-  install(SCRIPT "${mymoney_deploy_script}")
+# HTTPS on Android (ADR-0020): KDAB's OpenSSL libraries (libssl_3.so,
+# libcrypto_3.so; without assembler in Debug) go into the APK. The pin is in
+# cmake/Dependencies.cmake.
+if(ANDROID)
+  FetchContent_MakeAvailable(android_openssl)
+  include("${android_openssl_SOURCE_DIR}/android_openssl.cmake")
+  add_android_openssl_libraries(mymoney_app)
 endif()

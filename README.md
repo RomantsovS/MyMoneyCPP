@@ -120,7 +120,8 @@ Versions used during development:
 | Linux compiler | GCC 15 (Ubuntu 26.04) |
 | Android | JDK 17, SDK platform 37, NDK 30.0.16248370 (the NDK Qt 6.12.1 is built with) |
 
-GoogleTest 1.18.0 is downloaded automatically by CMake.
+CMake downloads the pinned dependencies itself: SQLite, GoogleTest 1.18.0 and, for Android,
+KDAB's prebuilt OpenSSL (`android_openssl`, 61 MB, for HTTPS) - see `cmake/Dependencies.cmake`.
 
 ## Build
 
