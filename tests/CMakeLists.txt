@@ -10,6 +10,7 @@ add_executable(mymoney_core_tests
   core/category_service_test.cpp
   core/currency_code_test.cpp
   core/date_text_test.cpp
+  core/exact_math_test.cpp
   core/money_test.cpp
   core/operation_draft_test.cpp
   core/operation_service_test.cpp

@@ -16,6 +16,8 @@ add_library(mymoney_core STATIC
   date_text.cpp
   date_text.h
   error.h
+  exact_math.cpp
+  exact_math.h
   money.h
   operation.cpp
   operation.h
