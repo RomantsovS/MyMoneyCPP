@@ -24,6 +24,7 @@ core::Result<std::string> RateSet(Context& context, const CommandCall& call);
 core::Result<std::string> RateImport(Context& context, const CommandCall& call);
 
 core::Result<std::string> AccountAdd(Context& context, const CommandCall& call);
+core::Result<std::string> AccountSet(Context& context, const CommandCall& call);
 core::Result<std::string> AccountList(Context& context,
                                       const CommandCall& call);
 core::Result<std::string> AccountArchive(Context& context,

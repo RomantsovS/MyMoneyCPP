@@ -27,6 +27,8 @@ class AccountService {
   [[nodiscard]] Status Archive(AccountId id);
   // Makes an archived account usable again.
   [[nodiscard]] Status Unarchive(AccountId id);
+  // Whether the account may go below zero without a warning (ADR-0021).
+  [[nodiscard]] Status SetAllowNegative(AccountId id, bool allow_negative);
 
  private:
   CurrencyRepository* currencies_;

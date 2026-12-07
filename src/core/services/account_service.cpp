@@ -57,4 +57,8 @@ Status AccountService::Unarchive(AccountId id) {
   return accounts_->SetArchived(id, false);
 }
 
+Status AccountService::SetAllowNegative(AccountId id, bool allow_negative) {
+  return accounts_->SetAllowNegative(id, allow_negative);
+}
+
 }  // namespace mymoney::core

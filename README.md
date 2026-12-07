@@ -102,6 +102,31 @@ mymoney-cli currency set USDT --rates manual            # auto, ecb, cbr, manual
 A manual rate is never replaced by a downloaded one. EUR is the root of all rates and has
 none itself.
 
+### Transfers at a rate, balances below zero
+
+Between currencies, a transfer takes either the amount received or the rate used
+(ADR-0021): `--rate X` means 1 unit sent = X units received, and the received amount is
+rounded half away from zero.
+
+```
+mymoney-cli transfer "Card EUR" "Cash USD" 100 --rate 1.0842   # receives 108.42 USD
+```
+
+An operation that takes an account below zero is saved, and a line warns about it (the exit
+code stays 0):
+
+```
+Added expense: 200.00 EUR from 'Cash EUR' (Restaurants) on 2026-10-19.
+Warning: 'Cash EUR' goes below zero: -12.50 EUR on 2026-10-19.
+```
+
+An account that may go below zero (a credit card, a loan) never warns:
+
+```
+mymoney-cli account add "Credit card" --currency EUR --below-zero allowed
+mymoney-cli account set "Cash EUR" --below-zero allowed      # or warn, the default
+```
+
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and
 `~/.local/share/MyMoney/mymoney.sqlite` on Linux; `--db FILE` uses another one.

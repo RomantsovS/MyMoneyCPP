@@ -29,11 +29,20 @@ constexpr std::array<std::string_view, 2> kGlobalOptions{"help", "db"};
 constexpr std::array<std::string_view, 0> kNone{};
 constexpr std::array<std::string_view, 1> kDigits{"digits"};
 constexpr std::array<std::string_view, 1> kCurrency{"currency"};
+constexpr std::array<std::string_view, 2> kAccountAddOptions{
+    "currency",
+    "below-zero",
+};
+constexpr std::array<std::string_view, 1> kBelowZero{"below-zero"};
 constexpr std::array<std::string_view, 2> kCategoryOptions{"group", "kind"};
 constexpr std::array<std::string_view, 1> kKind{"kind"};
 constexpr std::array<std::string_view, 2> kOperationOptions{"date", "comment"};
-constexpr std::array<std::string_view, 3> kTransferOptions{"date", "comment",
-                                                           "amount-in"};
+constexpr std::array<std::string_view, 4> kTransferOptions{
+    "date",
+    "comment",
+    "amount-in",
+    "rate",
+};
 constexpr std::array<std::string_view, 3> kJournalOptions{"from", "to",
                                                           "account"};
 constexpr std::array<std::string_view, 2> kBalanceOptions{"date", "in"};
@@ -46,7 +55,7 @@ constexpr std::array<std::string_view, 3> kRateSetOptions{
 constexpr std::array<std::string_view, 1> kQuote{"quote"};
 
 // clang-format off
-const std::array<CommandSpec, 17> kCommands{{
+const std::array<CommandSpec, 18> kCommands{{
     {.name = "currency add", .usage = "<CODE> --digits N",
      .description = "Add a currency, e.g. EUR with 2 decimal places",
      .min_arguments = 1, .max_arguments = 1,
@@ -77,11 +86,16 @@ const std::array<CommandSpec, 17> kCommands{{
      .min_arguments = 1, .max_arguments = 1,
      .options = kNone, .required_options = kNone,
      .handler = commands::RateImport},
-    {.name = "account add", .usage = "<name> --currency CODE",
-     .description = "Add an account",
+    {.name = "account add", .usage = "<name> --currency CODE [--below-zero allowed|warn]",
+     .description = "Add an account (--below-zero allowed: a credit card or loan, no warnings)",
      .min_arguments = 1, .max_arguments = 1,
-     .options = kCurrency, .required_options = kCurrency,
+     .options = kAccountAddOptions, .required_options = kCurrency,
      .handler = commands::AccountAdd},
+    {.name = "account set", .usage = "<name> --below-zero allowed|warn",
+     .description = "Choose whether the account may go below zero or warns when it does",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kBelowZero, .required_options = kBelowZero,
+     .handler = commands::AccountSet},
     {.name = "account list", .usage = "",
      .description = "List the accounts",
      .min_arguments = 0, .max_arguments = 0,
@@ -118,8 +132,9 @@ const std::array<CommandSpec, 17> kCommands{{
      .options = kOperationOptions, .required_options = kNone,
      .handler = commands::Income},
     {.name = "transfer",
-     .usage = "<from> <to> <amount> [--amount-in AMOUNT] [--date D] [--comment TEXT]",
-     .description = "Move money between accounts (--amount-in: between currencies)",
+     .usage = "<from> <to> <amount> [--amount-in AMOUNT | --rate X] [--date D] [--comment TEXT]",
+     .description = "Move money between accounts (between currencies: the amount received, "
+                    "or the rate X: 1 <from currency> = X <to currency>)",
      .min_arguments = 3, .max_arguments = 3,
      .options = kTransferOptions, .required_options = kNone,
      .handler = commands::Transfer},
@@ -200,6 +215,8 @@ std::string HelpText() {
       "\nAccounts, groups and categories are given by name; quote names with "
       "spaces.\n"
       "Amounts: 12.50 or 12,50. Dates: YYYY-MM-DD (default: today).\n"
+      "Operations are saved even when an account goes below zero; a warning "
+      "line\nnames it, unless the account has --below-zero allowed.\n"
       "--db FILE: the database to use (default: your user data folder).\n"
       "<command> --help shows the usage of one command.\n";
   return text;

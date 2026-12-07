@@ -16,6 +16,11 @@
 namespace mymoney::core {
 
 // An account that a change would take below zero (ADR-0021).
+//
+// cppcoreguidelines-pro-type-member-init reports `lowest` as uninitialized: a
+// false positive, as for Operation - Money has no default constructor, so
+// neither has BalanceWarning.
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
 struct BalanceWarning {
   Account account;
   // The lowest end-of-day balance with the change, and the first day it is

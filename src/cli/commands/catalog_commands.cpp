@@ -119,17 +119,69 @@ core::Result<std::string> CurrencySet(Context& context,
 // --- Accounts
 // -----------------------------------------------------------------
 
+namespace {
+
+// --below-zero allowed|warn (ADR-0021): whether the account may go below zero
+// without a warning. `fallback` when the option is missing.
+core::Result<bool> AllowNegativeOption(const CommandCall& call, bool fallback) {
+  const std::optional<std::string_view> text = call.Option("below-zero");
+  if (!text) {
+    return fallback;
+  }
+  if (*text == "allowed") {
+    return true;
+  }
+  if (*text == "warn") {
+    return false;
+  }
+  return core::MakeError(
+      core::ErrorCode::kInvalidArgument,
+      std::format("unknown --below-zero '{}': use allowed or warn", *text));
+}
+
+}  // namespace
+
+// account add <name> --currency CODE [--below-zero allowed|warn]
 core::Result<std::string> AccountAdd(Context& context,
                                      const CommandCall& call) {
+  const core::Result<bool> allow_negative =
+      AllowNegativeOption(call, /*fallback=*/false);
+  if (!allow_negative) {
+    return std::unexpected(allow_negative.error());
+  }
   return core::CurrencyCode::Parse(call.Option("currency").value_or(""))
       .and_then([&](core::CurrencyCode currency) {
-        return context.account_service->Create(
-            {.name = std::string(call.arguments.front()),
-             .currency = currency});
+        return context.account_service->Create({
+            .name = std::string(call.arguments.front()),
+            .currency = currency,
+            .allow_negative = *allow_negative,
+        });
       })
       .transform([](const core::Account& account) {
-        return std::format("Added account '{}' ({}).\n", account.name,
-                           account.currency.code());
+        return std::format("Added account '{}' ({}){}.\n", account.name,
+                           account.currency.code(),
+                           account.allow_negative ? ", may go below zero" : "");
+      });
+}
+
+// account set <name> --below-zero allowed|warn
+core::Result<std::string> AccountSet(Context& context,
+                                     const CommandCall& call) {
+  const core::Result<bool> allow_negative =
+      AllowNegativeOption(call, /*fallback=*/false);
+  if (!allow_negative) {
+    return std::unexpected(allow_negative.error());
+  }
+  return context.accounts->GetByName(call.arguments.front())
+      .and_then([&](const core::Account& account) {
+        return context.account_service
+            ->SetAllowNegative(account.id, *allow_negative)
+            .transform([&] {
+              return std::format("Account '{}' {} now.\n", account.name,
+                                 *allow_negative
+                                     ? "may go below zero"
+                                     : "warns when it goes below zero");
+            });
       });
 }
 
@@ -143,8 +195,16 @@ core::Result<std::string> AccountList(Context& context,
         TextTable table({TextTable::Align::kLeft, TextTable::Align::kLeft,
                          TextTable::Align::kLeft});
         for (const core::Account& account : accounts) {
-          table.AddRow({account.name, std::string(account.currency.code()),
-                        account.archived ? "archived" : ""});
+          std::string notes = account.archived ? "archived" : "";
+          if (account.allow_negative) {
+            notes +=
+                notes.empty() ? "may go below zero" : ", may go below zero";
+          }
+          table.AddRow({
+              account.name,
+              std::string(account.currency.code()),
+              std::move(notes),
+          });
         }
         return table.Render();
       });

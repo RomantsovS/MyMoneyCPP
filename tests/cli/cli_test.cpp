@@ -36,6 +36,14 @@ class CliTest : public ::testing::Test {
     return result.output;
   }
 
+  // Runs a command that must fail with exit code 1 and returns its error.
+  std::string Error(std::initializer_list<std::string_view> arguments) {
+    const RunResult result = Run(arguments);
+    EXPECT_EQ(result.exit_code, kExitError) << result.output;
+    EXPECT_TRUE(result.output.empty());
+    return result.error;
+  }
+
   void AddExampleData() {
     Ok({"currency", "add", "EUR", "--digits", "2"});
     Ok({"currency", "add", "USD", "--digits", "2"});
@@ -153,6 +161,105 @@ TEST_F(CliTest, OperationOnAGroupNamesItsCategories) {
             "'category add <name> --group \"Home\"'\n");
 }
 
+// --rate X: 1 <from currency> = X <to currency> (ADR-0021).
+TEST_F(CliTest, TransferBetweenCurrenciesAtARate) {
+  AddExampleData();
+  Ok({"income", "Card EUR", "Зарплата", "3000", "--date", "2026-10-01"});
+
+  EXPECT_EQ(
+      Ok({"transfer", "Card EUR", "Наличные USD", "100", "--rate", "1,0842"}),
+      "Added transfer: 100.00 EUR from 'Card EUR' to 'Наличные USD' "
+      "(108.42 USD) on 2026-10-18.\n");
+  // 10.05 * 1.5 = 15.075: rounded half away from zero.
+  EXPECT_EQ(
+      Ok({"transfer", "Card EUR", "Наличные USD", "10.05", "--rate", "1.5"}),
+      "Added transfer: 10.05 EUR from 'Card EUR' to 'Наличные USD' "
+      "(15.08 USD) on 2026-10-18.\n");
+  EXPECT_EQ(Ok({"balance", "Наличные USD"}), "Наличные USD  123.50 USD\n");
+}
+
+TEST_F(CliTest, TransferRateErrors) {
+  AddExampleData();
+
+  EXPECT_EQ(Error({"transfer", "Card EUR", "Наличные USD", "100"}),
+            "error: 'Card EUR' is in EUR and 'Наличные USD' in USD: give the "
+            "received amount with --amount-in or the rate with --rate\n");
+  EXPECT_EQ(Error({"transfer", "Card EUR", "Наличные USD", "100", "--rate",
+                   "1.1", "--amount-in", "110"}),
+            "error: give either --amount-in or --rate, not both\n");
+  EXPECT_EQ(Error({"transfer", "Card EUR", "Cash EUR", "100", "--rate", "1"}),
+            "error: 'Card EUR' and 'Cash EUR' are both in EUR: --rate is only "
+            "for transfers between currencies\n");
+  EXPECT_EQ(
+      Error({"transfer", "Card EUR", "Наличные USD", "100", "--rate", "0"}),
+      "error: '0' is not a rate: give a number above zero with at most 8 "
+      "decimals, e.g. 1.0842\n");
+  EXPECT_EQ(Ok({"journal"}), "No operations.\n");
+}
+
+// A balance below zero is a warning, not an error (ADR-0021): the operation
+// is saved and the command exits with 0.
+TEST_F(CliTest, WarnsWhenAnAccountGoesBelowZero) {
+  AddExampleData();
+  Ok({"income", "Card EUR", "Зарплата", "100", "--date", "2026-10-01"});
+
+  EXPECT_EQ(
+      Ok({"expense", "Card EUR", "Groceries", "120", "--date", "2026-10-05"}),
+      "Added expense: 120.00 EUR from 'Card EUR' (Groceries) on "
+      "2026-10-05.\n"
+      "Warning: 'Card EUR' goes below zero: -20.00 EUR on 2026-10-05.\n");
+  // A transfer warns about its source only; the lowest balance counts.
+  EXPECT_EQ(Ok({"transfer", "Card EUR", "Наличные USD", "5", "--rate", "1.1",
+                "--date", "2026-10-03"}),
+            "Added transfer: 5.00 EUR from 'Card EUR' to 'Наличные USD' "
+            "(5.50 USD) on 2026-10-03.\n"
+            "Warning: 'Card EUR' goes below zero: -25.00 EUR on 2026-10-05.\n");
+  // An income does not lower a balance, so it never warns.
+  EXPECT_EQ(Ok({"income", "Card EUR", "Зарплата", "10"}),
+            "Added income: 10.00 EUR to 'Card EUR' (Зарплата) on "
+            "2026-10-18.\n");
+  EXPECT_EQ(Ok({"balance", "Card EUR"}), "Card EUR  -15.00 EUR\n");
+
+  EXPECT_EQ(Ok({"account", "set", "Card EUR", "--below-zero", "allowed"}),
+            "Account 'Card EUR' may go below zero now.\n");
+  EXPECT_EQ(Ok({"expense", "Card EUR", "Groceries", "1"}),
+            "Added expense: 1.00 EUR from 'Card EUR' (Groceries) on "
+            "2026-10-18.\n");
+  EXPECT_EQ(Ok({"account", "set", "Card EUR", "--below-zero", "warn"}),
+            "Account 'Card EUR' warns when it goes below zero now.\n");
+  // Only the days from the operation's date on count: not -25.00 on 10-05.
+  EXPECT_EQ(Ok({"expense", "Card EUR", "Groceries", "1"}),
+            "Added expense: 1.00 EUR from 'Card EUR' (Groceries) on "
+            "2026-10-18.\n"
+            "Warning: 'Card EUR' goes below zero: -17.00 EUR on 2026-10-18.\n");
+}
+
+TEST_F(CliTest, AccountsThatMayGoBelowZero) {
+  AddExampleData();
+
+  EXPECT_EQ(Ok({"account", "add", "Credit card", "--currency", "EUR",
+                "--below-zero", "allowed"}),
+            "Added account 'Credit card' (EUR), may go below zero.\n");
+  EXPECT_EQ(Ok({"account", "add", "Savings", "--currency", "EUR",
+                "--below-zero", "warn"}),
+            "Added account 'Savings' (EUR).\n");
+  Ok({"account", "set", "Cash EUR", "--below-zero", "allowed"});
+  Ok({"account", "archive", "Cash EUR"});
+  EXPECT_EQ(Ok({"expense", "Credit card", "Groceries", "50"}),
+            "Added expense: 50.00 EUR from 'Credit card' (Groceries) on "
+            "2026-10-18.\n");
+
+  EXPECT_EQ(Ok({"account", "list"}),
+            "Card EUR      EUR\n"
+            "Cash EUR      EUR  archived, may go below zero\n"
+            "Наличные USD  USD\n"
+            "Credit card   EUR  may go below zero\n"
+            "Savings       EUR\n");
+  EXPECT_EQ(Error({"account", "add", "Loan", "--currency", "EUR",
+                   "--below-zero", "never"}),
+            "error: unknown --below-zero 'never': use allowed or warn\n");
+}
+
 TEST_F(CliTest, DomainErrorsExitWithOne) {
   AddExampleData();
   Ok({"account", "archive", "Cash EUR"});
@@ -174,7 +281,11 @@ TEST_F(CliTest, DomainErrorsExitWithOne) {
            {"expense", "Nowhere", "Groceries", "5"},
            {"expense", "Cash EUR", "Groceries", "5"},  // archived
            {"transfer", "Card EUR", "Наличные USD", "5"},
+           {"transfer", "Card EUR", "Наличные USD", "5", "--rate", "-1"},
+           {"transfer", "Card EUR", "Наличные USD", "5", "--rate", "abc"},
            {"expense", "Card EUR", "Groceries", "5", "--date", "2026-02-30"},
+           {"account", "set", "Card EUR", "--below-zero", "yes"},
+           {"account", "set", "Nowhere", "--below-zero", "allowed"},
        }) {
     const RunResult result = Run(arguments);
     EXPECT_EQ(result.exit_code, kExitError) << *arguments.begin();
@@ -189,6 +300,7 @@ TEST_F(CliTest, UsageErrorsExitWithTwo) {
            {"frobnicate"},
            {"journal", "--color", "red"},
            {"account", "add", "Cash"},  // --currency is required
+           {"account", "set", "Cash"},  // --below-zero is required
            {"group", "add", "Bills"},   // --kind is required
            {"category", "add", "Taxi", "--parent", "Food"},  // was M3 syntax
            {"expense", "Cash", "Food"},

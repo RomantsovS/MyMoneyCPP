@@ -29,10 +29,10 @@ class MoneyText {
   [[nodiscard]] core::Result<core::Money> Parse(std::string_view text,
                                                 core::CurrencyCode currency);
   [[nodiscard]] core::Result<std::string> Format(const core::Money& money);
-
- private:
+  // The currency's number of decimals.
   [[nodiscard]] core::Result<int> Digits(core::CurrencyCode currency);
 
+ private:
   core::CurrencyRepository* currencies_;
   std::map<core::CurrencyCode, int> digits_;
 };

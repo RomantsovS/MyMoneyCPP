@@ -72,6 +72,27 @@ TEST_F(AccountServiceTest, ArchivingUnknownAccountFails) {
   EXPECT_EQ(status.error().code, ErrorCode::kNotFound);
 }
 
+TEST_F(AccountServiceTest, CreatesAnAccountThatMayGoBelowZero) {
+  const Result<Account> account = account_service_.Create(
+      {.name = "Credit card", .currency = kEur, .allow_negative = true});
+
+  ASSERT_TRUE(account.has_value()) << account.error().message;
+  EXPECT_TRUE(accounts_.Get(account->id)->allow_negative);
+}
+
+TEST_F(AccountServiceTest, SetsWhetherAnAccountMayGoBelowZero) {
+  const Account account = AddAccount("Card");
+  EXPECT_FALSE(account.allow_negative);
+
+  ASSERT_TRUE(account_service_.SetAllowNegative(account.id, true).has_value());
+  EXPECT_TRUE(accounts_.Get(account.id)->allow_negative);
+  ASSERT_TRUE(account_service_.SetAllowNegative(account.id, false).has_value());
+  EXPECT_FALSE(accounts_.Get(account.id)->allow_negative);
+  EXPECT_EQ(
+      account_service_.SetAllowNegative(AccountId(999), true).error().code,
+      ErrorCode::kNotFound);
+}
+
 TEST_F(AccountServiceTest, UnarchivesAccount) {
   const Account account = AddAccount("Old card");
   ASSERT_TRUE(account_service_.Archive(account.id).has_value());
