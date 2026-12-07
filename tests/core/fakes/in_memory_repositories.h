@@ -23,10 +23,12 @@
 #include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/exchange_rate.h"
 #include "core/operation.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
+#include "core/repositories/exchange_rate_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/strong_id.h"
 
@@ -63,6 +65,34 @@ class InMemoryCurrencyRepository final : public CurrencyRepository {
 
  private:
   std::map<CurrencyCode, Currency> currencies_;
+};
+
+// One rate per currency and day, like the primary key of the exchange_rate
+// table: Put replaces.
+class InMemoryExchangeRateRepository final : public ExchangeRateRepository {
+ public:
+  Status Put(const ExchangeRate& rate) override {
+    rates_.insert_or_assign(Key{rate.currency(), rate.date()}, rate);
+    return {};
+  }
+
+  Result<std::optional<ExchangeRate>> GetLatest(
+      CurrencyCode currency, std::chrono::year_month_day on) override {
+    // The first key after (currency, on), then one step back.
+    auto it = rates_.upper_bound(Key{currency, on});
+    if (it == rates_.begin()) {
+      return std::nullopt;
+    }
+    --it;
+    if (it->first.first != currency) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+
+ private:
+  using Key = std::pair<CurrencyCode, std::chrono::year_month_day>;
+  std::map<Key, ExchangeRate> rates_;
 };
 
 class InMemoryAccountRepository final : public AccountRepository {
