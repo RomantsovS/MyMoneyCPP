@@ -48,6 +48,10 @@ add_library(mymoney_core STATIC
   services/conversion_service.h
   services/operation_service.cpp
   services/operation_service.h
+  services/rate_chain.cpp
+  services/rate_chain.h
+  services/rate_service.cpp
+  services/rate_service.h
   services/rate_update_service.cpp
   services/rate_update_service.h
 )

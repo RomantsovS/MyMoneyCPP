@@ -8,7 +8,6 @@
 #include <format>
 #include <optional>
 #include <ranges>
-#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -24,6 +23,7 @@
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/exchange_rate_repository.h"
 #include "core/repositories/setting_repository.h"
+#include "core/services/rate_chain.h"
 
 namespace mymoney::core {
 namespace {
@@ -164,29 +164,6 @@ class Chooser {
   ExchangeRateRepository* rates_;
 };
 
-// Whether storing `rate` would close a cycle: its quote currency's chain on
-// that day leads back to its currency.
-Result<bool> WouldFormCycle(ExchangeRateRepository& rates,
-                            const ExchangeRate& rate) {
-  std::set<CurrencyCode> seen;
-  CurrencyCode current = rate.quote();
-  while (current != rate.currency()) {
-    if (!seen.insert(current).second) {
-      return false;  // an old cycle elsewhere; conversion reports it
-    }
-    const Result<std::optional<ExchangeRate>> next =
-        rates.GetLatest(current, rate.date());
-    if (!next) {
-      return std::unexpected(next.error());
-    }
-    if (!next->has_value()) {
-      return false;
-    }
-    current = (*next)->quote();
-  }
-  return true;
-}
-
 // Records each fetched feed's outcome in the settings; a feed's error is also
 // a problem of the report.
 Status RecordOutcomes(SettingRepository& settings, const ReadFeeds& feeds,
@@ -276,7 +253,8 @@ Status StoreNew(ExchangeRateRepository& rates,
         ((*existing)->origin() == RateOrigin::kManual || **existing == rate)) {
       continue;
     }
-    const Result<bool> cycle = WouldFormCycle(rates, rate);
+    const Result<bool> cycle =
+        ChainReaches(rates, rate.quote(), rate.currency(), rate.date());
     if (!cycle) {
       return std::unexpected(cycle.error());
     }

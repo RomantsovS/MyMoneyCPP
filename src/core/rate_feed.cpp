@@ -138,31 +138,6 @@ bool AllDigits(std::string_view text) {
   return std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
 }
 
-// "1.0801" (or "52,1234" with a comma) as an integer scaled by 10^8. At most
-// 10 whole digits, so the result always fits.
-std::optional<std::int64_t> ParseScaled(std::string_view text, char separator) {
-  constexpr std::size_t kMaxWholeDigits = 10;
-  constexpr std::size_t kDecimals = 8;
-  const std::size_t split = text.find(separator);
-  const std::string_view whole = text.substr(0, split);
-  const std::string_view fraction = split == std::string_view::npos
-                                        ? std::string_view()
-                                        : text.substr(split + 1);
-  if (whole.empty() || whole.size() > kMaxWholeDigits || !AllDigits(whole) ||
-      fraction.size() > kDecimals || !AllDigits(fraction) ||
-      (split != std::string_view::npos && fraction.empty())) {
-    return std::nullopt;
-  }
-  std::int64_t value = 0;
-  for (const char digit : whole) {
-    value = (value * 10) + (digit - '0');
-  }
-  for (std::size_t i = 0; i < kDecimals; ++i) {
-    value = (value * 10) + (i < fraction.size() ? fraction.at(i) - '0' : 0);
-  }
-  return value;
-}
-
 // A CBR nominal: 1, 10, 100, ... units.
 std::optional<std::int64_t> ParseUnits(std::string_view text) {
   constexpr std::size_t kMaxDigits = 12;
@@ -206,7 +181,7 @@ Result<ParsedFeed> ParseEcb(std::string_view xml) {
     if (!currency) {
       continue;
     }
-    const std::optional<std::int64_t> value = ParseScaled(*rate, '.');
+    const std::optional<std::int64_t> value = ParseRateValue(*rate, '.');
     if (!value.has_value() || *value == 0) {
       return FeedError(RateFeed::kEcb,
                        std::format("has the rate '{}' for {}", *rate, *code));
@@ -261,7 +236,7 @@ Result<std::optional<ExchangeRate>> ParseCbrRow(
     return std::nullopt;
   }
   const std::optional<std::int64_t> units = ParseUnits(*nominal);
-  const std::optional<std::int64_t> value = ParseScaled(*value_text, ',');
+  const std::optional<std::int64_t> value = ParseRateValue(*value_text, ',');
   if (!units.has_value() || *units == 0 || !value.has_value() || *value == 0) {
     return FeedError(RateFeed::kCbr,
                      std::format("has the rate {} {} = '{}' RUB", *nominal,

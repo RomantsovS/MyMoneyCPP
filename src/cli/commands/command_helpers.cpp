@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <format>
 #include <optional>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -51,6 +52,40 @@ core::Result<std::string> MoneyText::Format(const core::Money& money) {
     return std::format("{} {}", core::FormatAmount(money.minor_units(), digits),
                        money.currency().code());
   });
+}
+
+std::string_view RateSourceText(core::RateSource source) {
+  switch (source) {
+    case core::RateSource::kAuto:
+      return "auto";
+    case core::RateSource::kEcb:
+      return "ecb";
+    case core::RateSource::kCbr:
+      return "cbr";
+    case core::RateSource::kManual:
+      return "manual";
+    case core::RateSource::kOff:
+      return "off";
+  }
+  core::CheckFailed("unknown RateSource", std::source_location::current());
+}
+
+core::Result<core::RateSource> ParseRateSource(std::string_view text) {
+  for (const core::RateSource source : {
+           core::RateSource::kAuto,
+           core::RateSource::kEcb,
+           core::RateSource::kCbr,
+           core::RateSource::kManual,
+           core::RateSource::kOff,
+       }) {
+    if (text == RateSourceText(source)) {
+      return source;
+    }
+  }
+  return core::MakeError(
+      core::ErrorCode::kInvalidArgument,
+      std::format("--rates must be auto, ecb, cbr, manual or off, got '{}'",
+                  text));
 }
 
 core::Result<std::chrono::year_month_day> DateOption(

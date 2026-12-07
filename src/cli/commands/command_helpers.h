@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "cli/command_table.h"
+#include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
 #include "core/money.h"
@@ -44,6 +45,11 @@ class MoneyText {
 // The date given with --<name>, or nullopt if the option is missing.
 [[nodiscard]] core::Result<std::optional<std::chrono::year_month_day>>
 OptionalDateOption(const CommandCall& call, std::string_view name);
+
+// "auto", "ecb", "cbr", "manual", "off" (ADR-0020).
+[[nodiscard]] std::string_view RateSourceText(core::RateSource source);
+[[nodiscard]] core::Result<core::RateSource> ParseRateSource(
+    std::string_view text);
 
 // How many characters `text` shows on screen: UTF-8 code points, so a
 // Cyrillic name counts as many letters as it has, not twice as many bytes.

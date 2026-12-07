@@ -6,11 +6,15 @@
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
+#include "core/repositories/exchange_rate_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/services/account_service.h"
 #include "core/services/balance_service.h"
 #include "core/services/category_service.h"
+#include "core/services/conversion_service.h"
 #include "core/services/operation_service.h"
+#include "core/services/rate_service.h"
+#include "core/services/rate_update_service.h"
 #include "storage/app_services.h"
 
 namespace mymoney::cli {
@@ -24,11 +28,15 @@ struct Context {
   core::AccountRepository* accounts;
   core::CategoryRepository* categories;
   core::OperationRepository* operations;
+  core::ExchangeRateRepository* rates;
 
   core::AccountService* account_service;
   core::CategoryService* category_service;
   core::OperationService* operation_service;
   core::BalanceService* balance_service;
+  core::ConversionService* conversion_service;
+  core::RateService* rate_service;
+  core::RateUpdateService* rate_update_service;
 
   // "Today" for commands without --date; injected so tests are repeatable.
   std::chrono::year_month_day today;
@@ -37,15 +45,21 @@ struct Context {
 // A context for the services of `app`, which must outlive it.
 inline Context MakeContext(storage::AppServices& app,
                            std::chrono::year_month_day today) {
-  return {.currencies = app.currencies(),
-          .accounts = app.accounts(),
-          .categories = app.categories(),
-          .operations = app.operations(),
-          .account_service = app.account_service(),
-          .category_service = app.category_service(),
-          .operation_service = app.operation_service(),
-          .balance_service = app.balance_service(),
-          .today = today};
+  return {
+      .currencies = app.currencies(),
+      .accounts = app.accounts(),
+      .categories = app.categories(),
+      .operations = app.operations(),
+      .rates = app.rates(),
+      .account_service = app.account_service(),
+      .category_service = app.category_service(),
+      .operation_service = app.operation_service(),
+      .balance_service = app.balance_service(),
+      .conversion_service = app.conversion_service(),
+      .rate_service = app.rate_service(),
+      .rate_update_service = app.rate_update_service(),
+      .today = today,
+  };
 }
 
 }  // namespace mymoney::cli

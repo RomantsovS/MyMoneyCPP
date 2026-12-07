@@ -16,6 +16,12 @@ core::Result<std::string> CurrencyAdd(Context& context,
                                       const CommandCall& call);
 core::Result<std::string> CurrencyList(Context& context,
                                        const CommandCall& call);
+core::Result<std::string> CurrencySet(Context& context,
+                                      const CommandCall& call);
+
+core::Result<std::string> RateList(Context& context, const CommandCall& call);
+core::Result<std::string> RateSet(Context& context, const CommandCall& call);
+core::Result<std::string> RateImport(Context& context, const CommandCall& call);
 
 core::Result<std::string> AccountAdd(Context& context, const CommandCall& call);
 core::Result<std::string> AccountList(Context& context,

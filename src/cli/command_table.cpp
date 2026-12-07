@@ -36,10 +36,17 @@ constexpr std::array<std::string_view, 3> kTransferOptions{"date", "comment",
                                                            "amount-in"};
 constexpr std::array<std::string_view, 3> kJournalOptions{"from", "to",
                                                           "account"};
-constexpr std::array<std::string_view, 1> kDate{"date"};
+constexpr std::array<std::string_view, 2> kBalanceOptions{"date", "in"};
+constexpr std::array<std::string_view, 1> kRates{"rates"};
+constexpr std::array<std::string_view, 3> kRateSetOptions{
+    "quote",
+    "units",
+    "date",
+};
+constexpr std::array<std::string_view, 1> kQuote{"quote"};
 
 // clang-format off
-const std::array<CommandSpec, 13> kCommands{{
+const std::array<CommandSpec, 17> kCommands{{
     {.name = "currency add", .usage = "<CODE> --digits N",
      .description = "Add a currency, e.g. EUR with 2 decimal places",
      .min_arguments = 1, .max_arguments = 1,
@@ -50,6 +57,26 @@ const std::array<CommandSpec, 13> kCommands{{
      .min_arguments = 0, .max_arguments = 0,
      .options = kNone, .required_options = kNone,
      .handler = commands::CurrencyList},
+    {.name = "currency set", .usage = "<CODE> --rates auto|ecb|cbr|manual|off",
+     .description = "Choose where the currency's exchange rates come from (auto: ECB, else CBR)",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kRates, .required_options = kRates,
+     .handler = commands::CurrencySet},
+    {.name = "rate list", .usage = "[<CODE>]",
+     .description = "Show each currency's latest exchange rate, or all rates of one currency",
+     .min_arguments = 0, .max_arguments = 1,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::RateList},
+    {.name = "rate set", .usage = "<CODE> <rate> --quote CODE [--units N] [--date D]",
+     .description = "Enter a rate by hand: N units of CODE = rate in the quote currency",
+     .min_arguments = 2, .max_arguments = 2,
+     .options = kRateSetOptions, .required_options = kQuote,
+     .handler = commands::RateSet},
+    {.name = "rate import", .usage = "<file.xml>",
+     .description = "Store the rates of a saved ECB or CBR daily feed",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::RateImport},
     {.name = "account add", .usage = "<name> --currency CODE",
      .description = "Add an account",
      .min_arguments = 1, .max_arguments = 1,
@@ -101,10 +128,10 @@ const std::array<CommandSpec, 13> kCommands{{
      .min_arguments = 0, .max_arguments = 0,
      .options = kJournalOptions, .required_options = kNone,
      .handler = commands::Journal},
-    {.name = "balance", .usage = "[<account>] [--date D]",
-     .description = "Show balances (at the end of day D, default: now)",
+    {.name = "balance", .usage = "[<account>] [--date D] [--in CODE]",
+     .description = "Show balances (at the end of day D, default: now; --in: also the total converted)",
      .min_arguments = 0, .max_arguments = 1,
-     .options = kDate, .required_options = kNone,
+     .options = kBalanceOptions, .required_options = kNone,
      .handler = commands::Balance},
 }};
 // clang-format on

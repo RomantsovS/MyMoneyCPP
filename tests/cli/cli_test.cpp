@@ -1,9 +1,12 @@
 // End-to-end tests of the CLI (ADR-0014): real commands, real services, a real
 // SQLite database - in memory. Commands return text, so the tests compare it.
 
+#include <fstream>
 #include <initializer_list>
+#include <ios>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -11,6 +14,7 @@
 #include "cli/command_table.h"
 #include "cli/commands/command_helpers.h"
 #include "cli/context.h"
+#include "core/rate_feed_samples.h"
 #include "core/test_util.h"
 #include "storage/app_services.h"
 #include "storage/storage.h"
@@ -101,7 +105,8 @@ TEST_F(CliTest, ListsCatalogData) {
   Ok({"account", "archive", "Cash EUR"});
 
   EXPECT_EQ(Ok({"currency", "list"}),
-            "EUR  2 decimal places\nUSD  2 decimal places\n");
+            "EUR  2 decimal places  root of all rates\n"
+            "USD  2 decimal places  rates: auto\n");
   EXPECT_EQ(Ok({"account", "list"}),
             "Card EUR      EUR\n"
             "Cash EUR      EUR  archived\n"
@@ -188,6 +193,10 @@ TEST_F(CliTest, UsageErrorsExitWithTwo) {
            {"category", "add", "Taxi", "--parent", "Food"},  // was M3 syntax
            {"expense", "Cash", "Food"},
            {"journal", "--from"},
+           {"currency", "set", "USD"},   // --rates is required
+           {"rate", "set", "USD", "1"},  // --quote is required
+           {"rate", "list", "USD", "EUR"},
+           {"rate", "import"},
        }) {
     const RunResult result = Run(arguments);
     EXPECT_EQ(result.exit_code, kExitUsage) << result.error;
@@ -202,6 +211,174 @@ TEST_F(CliTest, HelpListsEveryCommand) {
     EXPECT_NE(help.find(command.name), std::string::npos) << command.name;
   }
   EXPECT_EQ(Ok({"transfer", "--help"}).find("Usage: mymoney-cli transfer"), 0U);
+}
+
+// Exchange rates (ADR-0020). The feed samples are dated 2026-12-04 (ECB) and
+// 2026-12-05 (CBR); "today" is the Monday after.
+class CliRatesTest : public CliTest {
+ protected:
+  CliRatesTest() { context_.today = core::test::Date(2026, 12, 7); }
+
+  void AddCurrencies() {
+    for (const std::string_view code : {"EUR", "USD", "KZT", "USDT"}) {
+      Ok({"currency", "add", code, "--digits", "2"});
+    }
+  }
+
+  // Writes a file to the test's temporary folder and returns its path.
+  static std::string WriteFile(std::string_view name, std::string_view text) {
+    std::string path = ::testing::TempDir() + std::string(name);
+    std::ofstream(path, std::ios::binary) << text;
+    return path;
+  }
+
+  void ImportBothFeeds() {
+    Ok({"rate", "import", WriteFile("ecb.xml", core::test::kEcbFeed)});
+    Ok({"rate", "import", WriteFile("cbr.xml", core::test::kCbrFeed)});
+  }
+};
+
+TEST_F(CliRatesTest, ImportsTheFeedsOfTheCentralBanks) {
+  AddCurrencies();
+  const std::string ecb = WriteFile("ecb.xml", core::test::kEcbFeed);
+  const std::string cbr = WriteFile("cbr.xml", core::test::kCbrFeed);
+
+  // Only the user's currencies are stored.
+  EXPECT_EQ(Ok({"rate", "import", ecb}),
+            "Read the ECB feed of 2026-12-04 (5 rates).\n"
+            "Stored 1 rate:\n"
+            "  USD  1 EUR = 1.0801 USD  2026-12-04\n");
+  // KZT is quoted in RUB, so RUB is added with its rate in EUR; USD keeps
+  // its ECB rate.
+  EXPECT_EQ(Ok({"rate", "import", cbr}),
+            "Read the CBR feed of 2026-12-05 (5 rates).\n"
+            "Stored 2 rates:\n"
+            "  KZT  100 KZT = 18.2363 RUB  2026-12-05\n"
+            "  RUB  1 EUR = 90.2736 RUB    2026-12-05\n"
+            "Added currencies the rates are quoted in: RUB.\n");
+  EXPECT_EQ(Ok({"rate", "import", ecb}),
+            "Read the ECB feed of 2026-12-04 (5 rates).\n"
+            "No new rates stored.\n");
+
+  EXPECT_EQ(Ok({"rate", "list"}),
+            "EUR         root of all rates\n"
+            "KZT   auto  100 KZT = 18.2363 RUB  2026-12-05  cbr\n"
+            "RUB   auto  1 EUR = 90.2736 RUB    2026-12-05  cbr\n"
+            "USD   auto  1 EUR = 1.0801 USD     2026-12-04  ecb\n"
+            "USDT  auto  no rate\n");
+  EXPECT_EQ(Ok({"rate", "list", "KZT"}),
+            "2026-12-05  100 KZT = 18.2363 RUB  cbr\n");
+  EXPECT_EQ(Ok({"rate", "list", "USDT"}), "No rates of USDT yet.\n");
+}
+
+TEST_F(CliRatesTest, SetsManualRatesAndRateSources) {
+  AddCurrencies();
+  ImportBothFeeds();
+
+  EXPECT_EQ(Ok({"rate", "set", "USDT", "0,9995", "--quote", "USD"}),
+            "Set a manual rate of USDT on 2026-12-07: 1 USDT = 0.9995 USD.\n");
+  EXPECT_EQ(Ok({"rate", "set", "KZT", "0.19", "--quote", "RUB", "--units",
+                "100", "--date", "2026-12-01"}),
+            "Set a manual rate of KZT on 2026-12-01: 100 KZT = 0.19 RUB.\n");
+  EXPECT_EQ(Ok({"currency", "set", "USDT", "--rates", "manual"}),
+            "Currency USDT now takes its rates from: manual.\n");
+  EXPECT_EQ(Ok({"rate", "list", "KZT"}),
+            "2026-12-05  100 KZT = 18.2363 RUB  cbr\n"
+            "2026-12-01  100 KZT = 0.19 RUB     manual\n");
+
+  // A rate more than a week old is marked: USD's is 8 days old, KZT's 7.
+  context_.today = core::test::Date(2026, 12, 12);
+  EXPECT_EQ(Ok({"rate", "list"}),
+            "EUR           root of all rates\n"
+            "KZT   auto    100 KZT = 18.2363 RUB  2026-12-05  cbr\n"
+            "RUB   auto    1 EUR = 90.2736 RUB    2026-12-05  cbr\n"
+            "USD   auto    1 EUR = 1.0801 USD     2026-12-04  ecb     old\n"
+            "USDT  manual  1 USDT = 0.9995 USD    2026-12-07  manual\n");
+}
+
+TEST_F(CliRatesTest, BalanceConvertsTheTotals) {
+  AddCurrencies();
+  ImportBothFeeds();
+  Ok({"category", "add", "Gift", "--kind", "income"});
+  for (const auto& [account, currency, amount] : {
+           std::tuple<std::string_view, std::string_view, std::string_view>{
+               "Card", "EUR", "1000"},
+           {"Cash", "USD", "108.01"},
+           {"Kaspi", "KZT", "100000"},
+           {"Wallet", "USDT", "50"},
+       }) {
+    Ok({"account", "add", account, "--currency", currency});
+    Ok({"income", account, "Gift", amount});
+  }
+  const std::string balances =
+      "Card              1000.00 EUR\n"
+      "Cash               108.01 USD\n"
+      "Kaspi           100000.00 KZT\n"
+      "Wallet             50.00 USDT\n"
+      "Total EUR         1000.00 EUR\n"
+      "Total KZT       100000.00 KZT\n"
+      "Total USD          108.01 USD\n"
+      "Total USDT         50.00 USDT\n";
+
+  // 108.01 USD = 100.00 EUR; 100000 KZT = 18236.30 RUB = 202.01 EUR. USDT has
+  // no rate: it is named, never counted as 0.
+  EXPECT_EQ(Ok({"balance", "--in", "EUR"}),
+            balances +
+                "≈ Total in EUR    1302.01 EUR\n"
+                "Not in the total (no exchange rate to EUR): 50.00 USDT\n");
+  // 50 USDT = 49.975 USD = 46.27 EUR.
+  Ok({"rate", "set", "USDT", "0.9995", "--quote", "USD"});
+  EXPECT_EQ(Ok({"balance", "--in", "EUR"}),
+            balances + "≈ Total in EUR    1348.28 EUR\n");
+}
+
+TEST_F(CliRatesTest, RateErrorsExitWithOne) {
+  using Arguments = std::initializer_list<std::string_view>;
+  AddCurrencies();
+  ImportBothFeeds();
+  const std::string not_a_feed = WriteFile("notes.xml", "<notes/>");
+  const std::string missing = ::testing::TempDir() + "missing.xml";
+
+  for (const Arguments arguments : {
+           Arguments{"currency", "set", "XYZ", "--rates", "ecb"},
+           {"currency", "set", "USD", "--rates", "weekly"},
+           {"rate", "set", "USDT", "0", "--quote", "USD"},
+           {"rate", "set", "USDT", "1.123456789", "--quote", "USD"},
+           {"rate", "set", "USDT", "1", "--quote", "XYZ"},
+           {"rate", "set", "USDT", "1", "--quote", "USDT"},
+           {"rate", "set", "USDT", "1", "--quote", "USD", "--units", "0"},
+           {"rate", "set", "USDT", "1", "--quote", "USD", "--units", "1.5"},
+           {"rate", "list", "XYZ"},
+           {"rate", "import", not_a_feed},
+           {"rate", "import", missing},
+           {"balance", "--in", "XYZ"},
+       }) {
+    const RunResult result = Run(arguments);
+    EXPECT_EQ(result.exit_code, kExitError) << result.error;
+    EXPECT_TRUE(result.error.starts_with("error: ")) << result.error;
+    EXPECT_TRUE(result.output.empty());
+  }
+}
+
+TEST_F(CliRatesTest, RateRuleViolationsSayWhy) {
+  AddCurrencies();
+  ImportBothFeeds();
+  Ok({"rate", "set", "USDT", "0.9995", "--quote", "USD"});
+  // RUB in USDT is allowed; it makes the CBR (RUB) a cycle for USDT below.
+  Ok({"rate", "set", "RUB", "0.0111", "--quote", "USDT"});
+
+  EXPECT_EQ(Run({"rate", "set", "EUR", "1", "--quote", "USD"}).error,
+            "error: EUR is the root of all exchange rates and has no rate "
+            "itself\n");
+  EXPECT_EQ(Run({"currency", "set", "EUR", "--rates", "ecb"}).error,
+            "error: EUR is the root of all exchange rates and has no rate "
+            "itself\n");
+  EXPECT_EQ(Run({"rate", "set", "RUB", "0.005", "--quote", "KZT"}).error,
+            "error: the rates of KZT lead back to RUB: a rate of RUB in KZT "
+            "would form a cycle\n");
+  EXPECT_EQ(Run({"currency", "set", "USDT", "--rates", "cbr"}).error,
+            "error: the rates of RUB lead back to USDT: a rate of USDT in RUB "
+            "would form a cycle\n");
 }
 
 TEST(TextTableTest, AlignsByDisplayWidthNotBytes) {

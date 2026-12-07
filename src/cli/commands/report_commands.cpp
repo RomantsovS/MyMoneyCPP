@@ -5,6 +5,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,12 +17,14 @@
 #include "cli/context.h"
 #include "core/account.h"
 #include "core/category.h"
+#include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/date_text.h"
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/repositories/operation_repository.h"
+#include "core/services/conversion_service.h"
 #include "core/strong_id.h"
 
 namespace mymoney::cli::commands {
@@ -172,7 +175,7 @@ core::Result<std::vector<core::Account>> AccountsToShow(
 }
 
 // One "Total XXX" row per currency. Amounts in different currencies are
-// never added together - conversion comes with exchange rates in M7.
+// only added together converted, in the "≈ Total in" row (--in).
 core::Status AddTotals(const std::map<core::CurrencyCode, core::Money>& totals,
                        MoneyText& money, TextTable& table) {
   for (const auto& [currency, total] : totals) {
@@ -185,13 +188,69 @@ core::Status AddTotals(const std::map<core::CurrencyCode, core::Money>& totals,
   return {};
 }
 
+// The currency of --in, if given; it must be a known currency.
+core::Result<std::optional<core::CurrencyCode>> TargetCurrency(
+    const Context& context, const CommandCall& call) {
+  const std::optional<std::string_view> text = call.Option("in");
+  if (!text.has_value()) {
+    return std::nullopt;
+  }
+  return core::CurrencyCode::Parse(*text)
+      .and_then([&](core::CurrencyCode code) {
+        return context.currencies->Get(code);
+      })
+      .transform([](const core::Currency& currency) {
+        return std::optional(currency.code());
+      });
+}
+
+// The "≈ Total in XXX" row: every currency's total converted with the latest
+// rates on or before `on` and added up (ADR-0020). A total without a rate is
+// never counted as 0: it is named in the returned note instead.
+core::Result<std::string> AddConvertedTotal(
+    const Context& context,
+    const std::map<core::CurrencyCode, core::Money>& totals,
+    core::CurrencyCode target, std::chrono::year_month_day on, MoneyText& money,
+    TextTable& table) {
+  const std::vector<core::Money> amounts(std::from_range,
+                                         totals | std::views::values);
+  const core::Result<core::ConvertedSum> sum =
+      context.conversion_service->ConvertSum(amounts, target, on);
+  if (!sum) {
+    return std::unexpected(sum.error());
+  }
+  const core::Result<std::string> total = money.Format(sum->total);
+  if (!total) {
+    return std::unexpected(total.error());
+  }
+  table.AddRow({std::format("≈ Total in {}", target.code()), *total});
+  std::string missing;
+  for (const core::Money& amount : sum->unconverted) {
+    const core::Result<std::string> text = money.Format(amount);
+    if (!text) {
+      return std::unexpected(text.error());
+    }
+    missing += std::format("{}{}", missing.empty() ? "" : ", ", *text);
+  }
+  if (missing.empty()) {
+    return std::string();
+  }
+  return std::format("Not in the total (no exchange rate to {}): {}\n",
+                     target.code(), missing);
+}
+
 }  // namespace
 
-// balance [<account>] [--date D]
+// balance [<account>] [--date D] [--in CODE]
 core::Result<std::string> Balance(Context& context, const CommandCall& call) {
   const auto on = OptionalDateOption(call, "date");
   if (!on) {
     return std::unexpected(on.error());
+  }
+  const core::Result<std::optional<core::CurrencyCode>> target =
+      TargetCurrency(context, call);
+  if (!target) {
+    return std::unexpected(target.error());
   }
   const core::Result<std::vector<core::Account>> accounts =
       AccountsToShow(context, call);
@@ -226,7 +285,13 @@ core::Result<std::string> Balance(Context& context, const CommandCall& call) {
       return std::unexpected(std::move(status).error());
     }
   }
-  return table.Render();
+  if (!target->has_value()) {
+    return table.Render();
+  }
+  return AddConvertedTotal(context, totals, **target,
+                           on->value_or(context.today), money, table)
+      .transform(
+          [&](const std::string& note) { return table.Render() + note; });
 }
 
 }  // namespace mymoney::cli::commands

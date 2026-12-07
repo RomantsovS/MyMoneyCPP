@@ -62,6 +62,44 @@ Total EUR  2887.50 EUR
 Total USD   108.50 USD
 ```
 
+### Exchange rates
+
+The app downloads the daily rates of the European Central Bank (ECB) and, for currencies the
+ECB does not publish (KZT, ...), of the Bank of Russia (CBR); see ADR-0020. The CLI does not
+download: save a feed and import it.
+
+```
+curl -o ecb.xml https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml
+mymoney-cli rate import ecb.xml
+mymoney-cli rate list
+mymoney-cli balance --in EUR
+```
+
+With the ECB rate 1 EUR = 1.0801 USD, `balance --in EUR` adds a converted total:
+
+```
+Card EUR        2700.00 EUR
+Cash EUR         187.50 EUR
+Cash USD         108.50 USD
+Total EUR       2887.50 EUR
+Total USD        108.50 USD
+≈ Total in EUR  2987.95 EUR
+```
+
+A balance in a currency without a rate is not counted as 0: it is listed below the table.
+The CBR feed is `https://www.cbr.ru/scripts/XML_daily.asp`; importing it adds RUB when a
+currency's rate is quoted in RUB. Other commands:
+
+```
+mymoney-cli rate set USDT 0.9995 --quote USD            # a manual rate, today
+mymoney-cli rate set KZT 0.19 --quote RUB --units 100 --date 2026-12-01
+mymoney-cli rate list KZT                               # every rate of KZT
+mymoney-cli currency set USDT --rates manual            # auto, ecb, cbr, manual, off
+```
+
+A manual rate is never replaced by a downloaded one. EUR is the root of all rates and has
+none itself.
+
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and
 `~/.local/share/MyMoney/mymoney.sqlite` on Linux; `--db FILE` uses another one.

@@ -3,6 +3,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include "core/currency_code.h"
 #include "core/error.h"
@@ -66,6 +69,18 @@ class ExchangeRate {
 
   Fields fields_;
 };
+
+// "1.0801" (with `decimal_separator` '.' or ',') as a value scaled by 10^8:
+// 108'010'000. At most 10 whole digits and 8 decimals, digits only - exact,
+// never rounded; nullopt otherwise. Zero is accepted here; a rate refuses it.
+[[nodiscard]] std::optional<std::int64_t> ParseRateValue(
+    std::string_view text, char decimal_separator);
+
+// A value scaled by 10^8 as text without trailing zeros: "1.0801", "90".
+[[nodiscard]] std::string FormatRateValue(std::int64_t value);
+
+// The rate as published: "1 EUR = 1.0801 USD", "100 KZT = 18.2363 RUB".
+[[nodiscard]] std::string DescribeRate(const ExchangeRate& rate);
 
 }  // namespace mymoney::core
 

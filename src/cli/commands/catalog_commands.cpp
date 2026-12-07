@@ -17,6 +17,7 @@
 #include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/rate_feed.h"
 #include "core/strong_id.h"
 
 namespace mymoney::cli::commands {
@@ -78,13 +79,40 @@ core::Result<std::string> CurrencyList(Context& context,
           return std::string(
               "No currencies yet. Add one with 'currency add'.\n");
         }
-        TextTable table({TextTable::Align::kLeft, TextTable::Align::kLeft});
+        TextTable table({
+            TextTable::Align::kLeft,
+            TextTable::Align::kLeft,
+            TextTable::Align::kLeft,
+        });
         for (const core::Currency& currency : currencies) {
-          table.AddRow(
-              {std::string(currency.code().code()),
-               std::format("{} decimal places", currency.minor_digits())});
+          table.AddRow({
+              std::string(currency.code().code()),
+              std::format("{} decimal places", currency.minor_digits()),
+              currency.code() == core::kRootCurrency
+                  ? std::string("root of all rates")
+                  : std::format("rates: {}",
+                                RateSourceText(currency.rate_source())),
+          });
         }
         return table.Render();
+      });
+}
+
+// currency set <CODE> --rates auto|ecb|cbr|manual|off
+core::Result<std::string> CurrencySet(Context& context,
+                                      const CommandCall& call) {
+  const core::Result<core::CurrencyCode> code =
+      core::CurrencyCode::Parse(call.arguments.front());
+  if (!code) {
+    return std::unexpected(code.error());
+  }
+  return ParseRateSource(call.Option("rates").value_or(""))
+      .and_then([&](core::RateSource source) {
+        return context.rate_service->SetRateSource(*code, source)
+            .transform([&] {
+              return std::format("Currency {} now takes its rates from: {}.\n",
+                                 code->code(), RateSourceText(source));
+            });
       });
 }
 
