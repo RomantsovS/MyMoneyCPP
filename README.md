@@ -8,11 +8,13 @@ This is a personal learning project. Design comes first — see
 [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) and the decision records in
 [`docs/adr/`](docs/adr/).
 
-**Status:** M6 (journal) done — on Android and the desktop the Qt app shows accounts with
-balances, manages accounts, groups and categories, enters expenses, income and transfers, and
-browses, filters, edits and deletes them in the journal. 223 unit tests (173 without Qt, also
-on Linux), plus an adb smoke test of the Android back navigation
-(`tools/android-back-test.ps1`). Next: exchange rates and balances in a chosen currency (M7a).
+**Status:** M7a (exchange rates) done — on Android and the desktop the Qt app shows accounts
+with balances and their total in a chosen currency, manages accounts, groups, categories and
+currencies, downloads exchange rates (ECB, CBR) or takes them by hand, enters expenses, income
+and transfers, and browses, filters, edits and deletes them in the journal. 322 unit tests
+(257 without Qt), plus an adb smoke test of the Android back navigation
+(`tools/android-back-test.ps1`). Next: the exchange rate and a balance check in the
+operation form (M7b).
 
 ## Project layout
 

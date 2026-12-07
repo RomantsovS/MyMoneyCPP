@@ -1,6 +1,6 @@
 # MyMoney — Project Plan and System Design
 
-> **Status:** draft v0.11 · 2026-12-07
+> **Status:** draft v0.12 · 2026-12-07
 > **Type:** personal learning project
 >
 > This document is a *living plan*. Update it when a decision is made or a milestone is finished.
@@ -346,7 +346,7 @@ MyMoney/
 │
 ├── cmake/
 │   ├── CompilerOptions.cmake # mymoney_compile_options INTERFACE target, mymoney_target_defaults()
-│   └── Dependencies.cmake    # FetchContent: GoogleTest (SQLite from M2)
+│   └── Dependencies.cmake    # FetchContent pins: SQLite, GoogleTest, android_openssl
 │
 ├── docs/
 │   ├── PROJECT_PLAN.md       # this file
@@ -539,15 +539,24 @@ M7 was split on 2026-10-27 into M7a–M7f: the old app has features the import (
 first — rates in transfers, a balance check, refunds, debts, joint expenses and labels. The
 report comes last, so it counts refunds and joint expenses correctly and can filter by label.
 
-### M7a — Exchange rates and balances in a chosen currency
+### M7a — Exchange rates and balances in a chosen currency — ✅ done 2026-12-07
 - **Build:** exchange rates from the ECB (default) and the CBR (RUB, KZT), manual rates
   (USDT), with a rate source per currency (Auto, ECB, CBR, Manual, Off); exact conversion
-  along chains of rates; the Accounts total in a display currency; a Currencies page;
-  settings in the database; currency codes of 3–5 letters; `rate` CLI commands (file import).
+  along chains of rates through EUR (multiply-then-divide with 128-bit intermediates); the
+  feeds' rules (which feed is due, what is stored, status texts) in `RateUpdateService` in
+  core, Qt Network only as transport; settings in the database; currency codes of 3–5
+  letters; `rate` CLI commands (file import, manual rates, `balance --in`). In the app: the
+  Accounts total in a display currency (balances without a rate are named, not counted as
+  0), a Currencies page (latest rate, its source and date, old rates marked after 7 days,
+  Update button) and a page per currency (rate source, manual rate, recent rates); rates are
+  downloaded once a day on start. HTTPS on Android with KDAB's prebuilt OpenSSL
+  (`android_openssl`, pinned in `cmake/Dependencies.cmake`).
 - **Learn:** exact decimal arithmetic (128-bit intermediates), keeping an external
   service's rules in pure C++ with Qt Network only as transport, TLS on Android, parsing a
   provider's format.
-- **Done when:** the Accounts page shows a correct total in any of your currencies.
+- **Done when:** the Accounts page shows a correct total in any of your currencies. ✔ On
+  the emulator: ECB and CBR downloaded over HTTPS, the total in a chosen currency, a manual
+  USDT rate. The back test does not open the new pages yet; they were checked by hand.
 - **Decisions:** D21 ✔ — design in [ADR-0020](adr/0020-exchange-rates.md).
 
 ### M7b — Operation form: exchange rate and balance check
