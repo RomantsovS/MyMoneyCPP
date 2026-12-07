@@ -46,7 +46,7 @@ endif()
 
 # --- Qt part -----------------------------------------------------------------
 if(MYMONEY_BUILD_UI)
-  find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Qml Quick)
+  find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Network Qml Quick)
   if(MYMONEY_BUILD_TESTS)
     find_package(Qt6 6.12 REQUIRED COMPONENTS Test)  # mymoney_ui_tests
   endif()

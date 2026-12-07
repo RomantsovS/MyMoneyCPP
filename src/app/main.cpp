@@ -9,6 +9,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QGuiApplication>
+#include <QNetworkAccessManager>
 #include <QObject>
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
@@ -26,13 +27,17 @@
 #include "ui/controllers/category_editor.h"
 #include "ui/controllers/currency_editor.h"
 #include "ui/controllers/operation_editor.h"
+#include "ui/controllers/rate_downloader.h"
+#include "ui/controllers/rate_editor.h"
 #include "ui/date_convert.h"
 #include "ui/models/account_list_model.h"
 #include "ui/models/account_picker_model.h"
 #include "ui/models/category_picker_model.h"
 #include "ui/models/category_tree_model.h"
 #include "ui/models/currency_list_model.h"
+#include "ui/models/currency_rates_model.h"
 #include "ui/models/journal_model.h"
+#include "ui/network_fetch.h"
 #include "ui/singleton_instance.h"
 
 // Registers the static QML module MyMoney.UI (see src/ui/CMakeLists.txt).
@@ -48,8 +53,11 @@ using mymoney::ui::CategoryPickerModel;
 using mymoney::ui::CategoryTreeModel;
 using mymoney::ui::CurrencyEditor;
 using mymoney::ui::CurrencyListModel;
+using mymoney::ui::CurrencyRatesModel;
 using mymoney::ui::JournalModel;
 using mymoney::ui::OperationEditor;
+using mymoney::ui::RateDownloader;
+using mymoney::ui::RateEditor;
 using mymoney::ui::SingletonInstance;
 
 // The per-user app data folder: on Windows and Linux the same file as the
@@ -94,8 +102,19 @@ int main(int argc, char* argv[]) {
   // destroyed after it.
   mymoney::storage::AppServices services(std::move(*db));
   AccountListModel account_list(services.accounts(), services.currencies(),
-                                services.balance_service());
+                                services.balance_service(),
+                                services.conversion_service(),
+                                services.settings(), mymoney::ui::LocalToday);
   CurrencyListModel currency_list(services.currencies());
+  CurrencyRatesModel currency_rates(services.currencies(), services.rates(),
+                                    mymoney::ui::LocalToday);
+  RateEditor rate_editor(services.currencies(), services.rates(),
+                         services.rate_service(), mymoney::ui::LocalToday);
+  // Qt Network is only the transport of the rate downloads (ADR-0020).
+  QNetworkAccessManager network;
+  RateDownloader rate_downloader(services.rate_update_service(),
+                                 mymoney::ui::NetworkFetch(&network),
+                                 mymoney::ui::LocalToday);
   AccountEditor account_editor(services.accounts(), services.account_service());
   CurrencyEditor currency_editor(services.currencies());
   AccountPickerModel account_picker(services.accounts());
@@ -112,12 +131,27 @@ int main(int argc, char* argv[]) {
                                    mymoney::ui::LocalToday);
   account_list.reload();
   currency_list.reload();
+  currency_rates.reload();
 
   // After a save, the lists show the new state.
   QObject::connect(&account_editor, &AccountEditor::saved, &account_list,
                    &AccountListModel::reload);
   QObject::connect(&currency_editor, &CurrencyEditor::saved, &currency_list,
                    &CurrencyListModel::reload);
+  QObject::connect(&currency_editor, &CurrencyEditor::saved, &currency_rates,
+                   &CurrencyRatesModel::reload);
+  // New rates, a manual rate or another rate source: the rates and the
+  // converted total change; a download can add currencies (RUB, EUR).
+  QObject::connect(&rate_downloader, &RateDownloader::updated, &currency_rates,
+                   &CurrencyRatesModel::reload);
+  QObject::connect(&rate_downloader, &RateDownloader::updated, &currency_list,
+                   &CurrencyListModel::reload);
+  QObject::connect(&rate_downloader, &RateDownloader::updated, &account_list,
+                   &AccountListModel::reload);
+  QObject::connect(&rate_editor, &RateEditor::saved, &currency_rates,
+                   &CurrencyRatesModel::reload);
+  QObject::connect(&rate_editor, &RateEditor::saved, &account_list,
+                   &AccountListModel::reload);
   QObject::connect(&category_editor, &CategoryEditor::saved, &category_tree,
                    &CategoryTreeModel::reload);
   // A new operation changes balances.
@@ -151,6 +185,16 @@ int main(int argc, char* argv[]) {
   const SingletonInstance<OperationEditor>::Registration operation_editor_qml(
       &operation_editor);
   const SingletonInstance<JournalModel>::Registration journal_qml(&journal);
+  const SingletonInstance<CurrencyRatesModel>::Registration currency_rates_qml(
+      &currency_rates);
+  const SingletonInstance<RateEditor>::Registration rate_editor_qml(
+      &rate_editor);
+  const SingletonInstance<RateDownloader>::Registration rate_downloader_qml(
+      &rate_downloader);
+
+  // On start, unless a download already worked today (ADR-0020). It runs
+  // while the event loop runs; a failure shows on the Currencies page.
+  rate_downloader.updateIfDue();
 
   // Main.qml declares "required property string appVersion".
   return RunQml(

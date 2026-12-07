@@ -1,10 +1,12 @@
 #include "ui/models/account_list_model.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,16 +20,21 @@
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
+#include <QUtf8StringView>
 #include <QVariant>
 
 #include "core/account.h"
 #include "core/check.h"
 #include "core/currency.h"
+#include "core/currency_code.h"
 #include "core/error.h"
 #include "core/money.h"
+#include "core/rate_feed.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/currency_repository.h"
+#include "core/repositories/setting_repository.h"
 #include "core/services/balance_service.h"
+#include "core/services/conversion_service.h"
 #include "ui/money_format.h"
 #include "ui/singleton_instance.h"
 
@@ -36,14 +43,20 @@ namespace mymoney::ui {
 AccountListModel::AccountListModel(core::AccountRepository* accounts,
                                    core::CurrencyRepository* currencies,
                                    core::BalanceService* balances,
-                                   QObject* parent)
+                                   core::ConversionService* conversion,
+                                   core::SettingRepository* settings,
+                                   Today today, QObject* parent)
     : QAbstractListModel(parent),
       accounts_(accounts),
       currencies_(currencies),
-      balances_(balances) {
-  core::Check(
-      accounts_ != nullptr && currencies_ != nullptr && balances_ != nullptr,
-      "AccountListModel needs its repositories and BalanceService");
+      balances_(balances),
+      conversion_(conversion),
+      settings_(settings),
+      today_(std::move(today)) {
+  core::Check(accounts_ != nullptr && currencies_ != nullptr &&
+                  balances_ != nullptr && conversion_ != nullptr &&
+                  settings_ != nullptr && today_,
+              "AccountListModel needs its repositories, services and a clock");
 }
 
 AccountListModel* AccountListModel::create(QQmlEngine* qml_engine,
@@ -87,6 +100,12 @@ QHash<int, QByteArray> AccountListModel::roleNames() const {
           {kArchivedRole, "archived"}};
 }
 
+QString AccountListModel::displayCurrency() const {
+  return display_.has_value()
+             ? QUtf8StringView(display_->code.code()).toString()
+             : QString();
+}
+
 void AccountListModel::setShowArchived(bool show) {
   if (show == show_archived_) {
     return;
@@ -126,14 +145,68 @@ void AccountListModel::reload() {
         return {};
       });
 
-  if (status) {
+  const core::Result<std::optional<Target>> display =
+      status.and_then([&] { return StoredDisplayCurrency(); });
+  if (display) {
     all_rows_ = std::move(rows);
+    stored_display_ = *display;
     error_text_.clear();
   } else {
     all_rows_.clear();
-    error_text_ = QString::fromStdString(status.error().message);
+    stored_display_.reset();
+    error_text_ = QString::fromStdString(display.error().message);
   }
   ApplyFilter();
+}
+
+void AccountListModel::setDisplayCurrency(const QString& code) {
+  core::Result<Target> target =
+      core::CurrencyCode::Parse(code.toStdString())
+          .and_then([&](core::CurrencyCode parsed) {
+            return currencies_->Get(parsed);
+          })
+          .and_then([&](const core::Currency& currency) {
+            return settings_->Set(kDisplayCurrencyKey, currency.code().code())
+                .transform([&] {
+                  return Target{
+                      .code = currency.code(),
+                      .minor_digits = currency.minor_digits(),
+                  };
+                });
+          });
+  if (!target) {
+    converted_note_ = QString::fromStdString(target.error().message);
+    emit loaded();
+    return;
+  }
+  stored_display_ = *target;
+  ApplyFilter();
+}
+
+core::Result<std::optional<AccountListModel::Target>>
+AccountListModel::StoredDisplayCurrency() {
+  const core::Result<std::optional<std::string>> text =
+      settings_->Get(kDisplayCurrencyKey);
+  if (!text) {
+    return std::unexpected(text.error());
+  }
+  if (!text->has_value()) {
+    return std::nullopt;
+  }
+  // A setting that names no known currency is ignored.
+  const core::Result<core::Currency> currency =
+      core::CurrencyCode::Parse(**text).and_then(
+          [&](core::CurrencyCode code) { return currencies_->Get(code); });
+  if (!currency) {
+    if (currency.error().code == core::ErrorCode::kStorage) {
+      return std::unexpected(currency.error());
+    }
+    return std::nullopt;
+  }
+  return Target{
+      .code = currency->code(),
+      .minor_digits = currency->minor_digits(),
+  };
 }
 
 void AccountListModel::ApplyFilter() {
@@ -156,10 +229,49 @@ void AccountListModel::ApplyFilter() {
   endResetModel();
 
   totals_.clear();
+  std::vector<Target> currencies;
+  std::vector<core::Money> amounts;
   for (const auto& [code, total] : totals) {
     totals_.append(FormatMoney(total.first, total.second));
+    currencies.push_back(
+        {.code = total.first.currency(), .minor_digits = total.second});
+    amounts.push_back(total.first);
   }
+  Convert(currencies, amounts);
   emit loaded();
+}
+
+void AccountListModel::Convert(const std::vector<Target>& currencies,
+                               const std::vector<core::Money>& totals) {
+  converted_total_.clear();
+  converted_note_.clear();
+  display_ = stored_display_;
+  if (!display_.has_value() && !currencies.empty()) {
+    const auto root =
+        std::ranges::find(currencies, core::kRootCurrency, &Target::code);
+    display_ = root != currencies.end() ? *root : currencies.front();
+  }
+  if (!display_.has_value() ||
+      std::ranges::all_of(currencies, [&](const Target& currency) {
+        return currency.code == display_->code;
+      })) {
+    return;
+  }
+  const core::Result<core::ConvertedSum> sum =
+      conversion_->ConvertSum(totals, display_->code, today_());
+  if (!sum) {
+    converted_note_ = QString::fromStdString(sum.error().message);
+    return;
+  }
+  converted_total_ = FormatMoney(sum->total, display_->minor_digits);
+  if (!sum->unconverted.empty()) {
+    QStringList codes;
+    for (const core::Money& amount : sum->unconverted) {
+      codes.append(QUtf8StringView(amount.currency().code()).toString());
+    }
+    converted_note_ =
+        tr("without %1 (no rate)").arg(codes.join(QStringLiteral(", ")));
+  }
 }
 
 }  // namespace mymoney::ui

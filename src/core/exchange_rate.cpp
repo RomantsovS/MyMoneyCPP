@@ -1,6 +1,7 @@
 #include "core/exchange_rate.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -8,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "core/currency.h"
 #include "core/error.h"
 
 namespace mymoney::core {
@@ -84,6 +86,13 @@ std::string DescribeRate(const ExchangeRate& rate) {
                      (currency_first ? rate.currency() : rate.quote()).code(),
                      FormatRateValue(rate.value()),
                      (currency_first ? rate.quote() : rate.currency()).code());
+}
+
+bool IsRateOld(std::chrono::year_month_day rate_date, RateSource source,
+               std::chrono::year_month_day today) {
+  return source != RateSource::kOff &&
+         std::chrono::sys_days(today) - std::chrono::sys_days(rate_date) >
+             kRateOldAfter;
 }
 
 }  // namespace mymoney::core

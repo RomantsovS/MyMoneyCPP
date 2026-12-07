@@ -32,9 +32,6 @@
 namespace mymoney::cli::commands {
 namespace {
 
-// A rate older than this is marked on the Currencies page and in rate list.
-constexpr std::chrono::days kOldAfter{7};
-
 std::string_view OriginText(core::RateOrigin origin) {
   switch (origin) {
     case core::RateOrigin::kEcb:
@@ -45,11 +42,6 @@ std::string_view OriginText(core::RateOrigin origin) {
       return "manual";
   }
   return "?";
-}
-
-bool IsOld(std::chrono::year_month_day date,
-           std::chrono::year_month_day today) {
-  return std::chrono::sys_days(today) - std::chrono::sys_days(date) > kOldAfter;
 }
 
 // One row of `rate list`: the currency, its source and its latest rate.
@@ -65,8 +57,8 @@ core::Result<std::vector<std::string>> CurrencyRow(
         if (!rate.has_value()) {
           return std::vector<std::string>{code, source, "no rate", "", "", ""};
         }
-        const bool old = currency.rate_source() != core::RateSource::kOff &&
-                         IsOld(rate->date(), context.today);
+        const bool old = core::IsRateOld(rate->date(), currency.rate_source(),
+                                         context.today);
         return std::vector<std::string>{
             code,
             source,

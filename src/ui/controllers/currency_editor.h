@@ -5,6 +5,7 @@
 #include <QString>
 #include <QtQmlIntegration>
 
+#include "core/currency_code.h"
 #include "core/repositories/currency_repository.h"
 
 class QJSEngine;
@@ -12,9 +13,9 @@ class QQmlEngine;
 
 namespace mymoney::ui {
 
-// The state behind the currency form (ADR-0016): an ISO 4217 code and the
-// number of decimal places. A fresh phone has no currencies, so this form is
-// reachable from the account form.
+// The state behind the currency form (ADR-0016): a code of 3 to 5 letters
+// (ISO 4217, or e.g. USDT - ADR-0020) and the number of decimal places. A fresh
+// phone has no currencies, so this form is reachable from the account form.
 class CurrencyEditor : public QObject {
   Q_OBJECT
   QML_ELEMENT
@@ -23,7 +24,7 @@ class CurrencyEditor : public QObject {
   Q_PROPERTY(QString code READ code WRITE setCode NOTIFY changed FINAL)
   Q_PROPERTY(int minorDigits READ minorDigits WRITE setMinorDigits NOTIFY
                  changed FINAL)
-  // Three letters; the core checks the rest on save().
+  // 3 to 5 characters; the core checks the rest on save().
   Q_PROPERTY(bool valid READ valid NOTIFY changed FINAL)
   // Empty unless the last save() failed.
   Q_PROPERTY(QString errorText READ errorText NOTIFY changed FINAL)
@@ -42,7 +43,12 @@ class CurrencyEditor : public QObject {
   void setCode(const QString& code);
   [[nodiscard]] int minorDigits() const { return minor_digits_; }
   void setMinorDigits(int digits);
-  [[nodiscard]] bool valid() const { return code_.size() == 3; }
+  [[nodiscard]] bool valid() const {
+    return code_.size() >=
+               static_cast<qsizetype>(core::CurrencyCode::kMinLength) &&
+           code_.size() <=
+               static_cast<qsizetype>(core::CurrencyCode::kMaxLength);
+  }
   [[nodiscard]] QString errorText() const { return error_text_; }
 
   // An empty form: no code, kDefaultMinorDigits.

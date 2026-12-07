@@ -30,6 +30,7 @@ target_link_libraries(mymoney_app PRIVATE
   mymoney_ui
   mymoney_uiplugin
   Qt6::Gui
+  Qt6::Network
   Qt6::Qml
 )
 

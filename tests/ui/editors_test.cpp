@@ -129,6 +129,15 @@ TEST_F(CurrencyEditorTest, AddsACurrencyInUpperCase) {
   EXPECT_EQ(stored->minor_digits(), 2);
 }
 
+TEST_F(CurrencyEditorTest, AddsACodeOfFiveLetters) {
+  editor_.startNew();
+  editor_.setCode(u"usdt"_s);
+
+  ASSERT_TRUE(editor_.valid());
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  EXPECT_TRUE(services_.currencies()->Get(core::CurrencyCode("USDT")));
+}
+
 TEST_F(CurrencyEditorTest, RefusesWhatTheCoreRefuses) {
   AddCurrency(kEur);
   editor_.startNew();
@@ -143,6 +152,11 @@ TEST_F(CurrencyEditorTest, RefusesWhatTheCoreRefuses) {
 
   editor_.setCode(u"E1"_s);
   EXPECT_FALSE(editor_.valid());
+  editor_.setCode(u"USDTX1"_s);  // at most 5
+  EXPECT_FALSE(editor_.valid());
+  editor_.setCode(u"US1"_s);  // letters only: the core says so on save()
+  ASSERT_TRUE(editor_.valid());
+  EXPECT_FALSE(editor_.save());
   EXPECT_EQ(saved_.count(), 0);
 }
 

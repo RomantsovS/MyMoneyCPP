@@ -36,8 +36,12 @@ class AccountListModelTest : public UiTest {
     return model_.data(model_.index(row), role);
   }
 
-  AccountListModel model_{services_.accounts(), services_.currencies(),
-                          services_.balance_service()};
+  AccountListModel model_{services_.accounts(),
+                          services_.currencies(),
+                          services_.balance_service(),
+                          services_.conversion_service(),
+                          services_.settings(),
+                          [] { return core::test::Date(2026, 12, 7); }};
   // Checks after every change that the model keeps Qt's model contract
   // (row counts, signals around resets, valid indexes); aborts if not.
   QAbstractItemModelTester tester_{

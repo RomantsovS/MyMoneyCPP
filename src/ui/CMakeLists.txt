@@ -15,7 +15,9 @@ set(mymoney_ui_qml_files
   CategoriesPage
   CategoryForm
   CategoryPicker
+  CurrenciesPage
   CurrencyForm
+  CurrencyPage
   DateDialog
   JournalFilter
   JournalPage
@@ -51,6 +53,10 @@ qt_add_qml_module(mymoney_ui
     controllers/currency_editor.h
     controllers/operation_editor.cpp
     controllers/operation_editor.h
+    controllers/rate_downloader.cpp
+    controllers/rate_downloader.h
+    controllers/rate_editor.cpp
+    controllers/rate_editor.h
     date_convert.cpp
     date_convert.h
     models/account_list_model.cpp
@@ -63,10 +69,16 @@ qt_add_qml_module(mymoney_ui
     models/category_tree_model.h
     models/currency_list_model.cpp
     models/currency_list_model.h
+    models/currency_rates_model.cpp
+    models/currency_rates_model.h
     models/journal_model.cpp
     models/journal_model.h
     money_format.cpp
     money_format.h
+    network_fetch.cpp
+    network_fetch.h
+    rate_text.cpp
+    rate_text.h
     singleton_instance.h
   QML_FILES ${mymoney_ui_qml_paths}
 )
@@ -80,6 +92,6 @@ target_include_directories(mymoney_ui PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/models")
 target_link_libraries(mymoney_ui
   PUBLIC mymoney::core Qt6::Qml
-  PRIVATE Qt6::Quick)
+  PRIVATE Qt6::Network Qt6::Quick)
 
 mymoney_target_defaults(mymoney_ui)

@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
 
@@ -81,6 +82,16 @@ class ExchangeRate {
 
 // The rate as published: "1 EUR = 1.0801 USD", "100 KZT = 18.2363 RUB".
 [[nodiscard]] std::string DescribeRate(const ExchangeRate& rate);
+
+// A currency's latest rate counts as old when it is more than this before
+// today; the Currencies page and `rate list` mark it (ADR-0020).
+inline constexpr std::chrono::days kRateOldAfter{7};
+
+// Whether the latest rate of a currency with `source`, dated `rate_date`, is
+// old on `today`. Never for Off: such a currency expects no new rates.
+[[nodiscard]] bool IsRateOld(std::chrono::year_month_day rate_date,
+                             RateSource source,
+                             std::chrono::year_month_day today);
 
 }  // namespace mymoney::core
 

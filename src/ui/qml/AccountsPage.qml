@@ -9,8 +9,9 @@ import QtQuick.Layouts
 import MyMoney.UI
 
 // The Accounts tab (ADR-0016): every account with its balance and the totals
-// per currency below. Tap an account to edit it, + to enter an operation;
-// new accounts are added from the menu.
+// per currency below, then all of them in the display currency (ADR-0020) -
+// a tap on that line chooses the currency. Tap an account to edit it, + to
+// enter an operation; new accounts are added from the menu.
 Page {
     id: page
 
@@ -51,6 +52,10 @@ Page {
                     MenuItem {
                         text: qsTr("Categories")
                         onTriggered: page.StackView.view.push(categoriesPage)
+                    }
+                    MenuItem {
+                        text: qsTr("Currencies")
+                        onTriggered: page.StackView.view.push(currenciesPage)
                     }
                     MenuItem {
                         text: qsTr("Show archived")
@@ -131,12 +136,15 @@ Page {
         onClicked: page.StackView.view.push(operationForm)
     }
 
-    // One line per currency; hidden while there are no accounts.
+    // One line per currency, then the converted total if some account is in
+    // another currency than the display currency; hidden while there are no
+    // accounts.
     footer: Pane {
         visible: AccountListModel.totals.length > 0
 
         ColumnLayout {
             anchors.fill: parent
+            spacing: 0
 
             Repeater {
                 model: AccountListModel.totals
@@ -147,6 +155,62 @@ Page {
                     Layout.alignment: Qt.AlignRight
                     font.bold: true
                     text: qsTr("Total %1").arg(modelData)
+                }
+            }
+
+            ItemDelegate {
+                visible: AccountListModel.convertedTotal !== ""
+                Layout.alignment: Qt.AlignRight
+                // The pages keep the focus, where the back key is handled.
+                focusPolicy: Qt.NoFocus
+                font.bold: true
+                text: qsTr("≈ Total %1").arg(AccountListModel.convertedTotal)
+                onClicked: displayDialog.open()
+            }
+
+            Label {
+                visible: AccountListModel.convertedNote !== ""
+                Layout.alignment: Qt.AlignRight
+                Layout.maximumWidth: page.width - 32
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignRight
+                font.pixelSize: 12
+                color: Material.secondaryTextColor
+                text: AccountListModel.convertedNote
+            }
+        }
+    }
+
+    // Chooses the display currency; stored in the database (ADR-0020).
+    Dialog {
+        id: displayDialog
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 320)
+        modal: true
+        title: qsTr("Total in")
+        // See JournalFilter.qml: back closes the dialog, and a back gesture's
+        // first touch must not.
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnReleaseOutside
+
+        contentItem: ListView {
+            implicitHeight: Math.min(contentHeight, page.height / 2)
+            clip: true
+            model: CurrencyListModel
+
+            delegate: ItemDelegate {
+                id: choice
+
+                required property string code
+
+                width: ListView.view.width
+                text: choice.code
+                highlighted: choice.code === AccountListModel.displayCurrency
+                onClicked: {
+                    AccountListModel.setDisplayCurrency(choice.code);
+                    displayDialog.close();
                 }
             }
         }
@@ -168,5 +232,11 @@ Page {
         id: categoriesPage
 
         CategoriesPage {}
+    }
+
+    Component {
+        id: currenciesPage
+
+        CurrenciesPage {}
     }
 }
