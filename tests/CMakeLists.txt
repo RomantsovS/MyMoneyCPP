@@ -17,7 +17,9 @@ add_executable(mymoney_core_tests
   core/operation_draft_test.cpp
   core/operation_service_test.cpp
   core/rate_feed_test.cpp
+  core/rate_ratio_test.cpp
   core/rate_update_service_test.cpp
+  core/transfer_amounts_test.cpp
   core/version_test.cpp
 
   core/fakes/in_memory_repositories.h

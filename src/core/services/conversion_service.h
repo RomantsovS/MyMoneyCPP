@@ -9,6 +9,7 @@
 #include "core/error.h"
 #include "core/exchange_rate.h"
 #include "core/money.h"
+#include "core/rate_ratio.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/exchange_rate_repository.h"
 
@@ -43,6 +44,14 @@ class ConversionService {
   // large for an amount, or the stored rates form a cycle.
   [[nodiscard]] Result<Money> Convert(Money amount, CurrencyCode target,
                                       std::chrono::year_month_day on);
+
+  // The market rate on `on` (ADR-0021): 1 unit of `from` = the result in
+  // units of `to`, along the same chains as Convert(), with 10 decimals in
+  // the direction in which the rate is at least 1 (a rate below 1 comes as
+  // 10^10 / x). kNotFound: no chain of rates connects the currencies on that
+  // date. kRuleViolation: the rate is out of range, or the rates form a cycle.
+  [[nodiscard]] Result<RateRatio> MarketRate(CurrencyCode from, CurrencyCode to,
+                                             std::chrono::year_month_day on);
 
   // Converts every amount and sums the results. An amount without a rate goes
   // to `unconverted`; any other error fails the whole sum.

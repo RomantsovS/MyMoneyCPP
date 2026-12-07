@@ -25,7 +25,11 @@ add_library(mymoney_core STATIC
   operation.h
   rate_feed.cpp
   rate_feed.h
+  rate_ratio.cpp
+  rate_ratio.h
   strong_id.h
+  transfer_amounts.cpp
+  transfer_amounts.h
   validation.cpp
   validation.h
   version.h

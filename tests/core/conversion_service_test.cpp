@@ -15,6 +15,7 @@
 #include "core/exchange_rate.h"
 #include "core/fakes/in_memory_repositories.h"
 #include "core/money.h"
+#include "core/rate_ratio.h"
 #include "core/test_util.h"
 
 namespace mymoney::core::test {
@@ -225,6 +226,45 @@ TEST_F(ConversionServiceTest, OtherErrorsFailTheWholeSum) {
 
   EXPECT_EQ(service_.ConvertSum(totals, kUsd, kToday).error().code,
             ErrorCode::kRuleViolation);
+}
+
+TEST_F(ConversionServiceTest, MarketRateFollowsTheChains) {
+  constexpr std::int64_t kScale = 10'000'000'000;  // 10 decimals
+  // 1 EUR = 90.2736 RUB: one stored rate.
+  EXPECT_EQ(service_.MarketRate(kEur, kRub, kToday),
+            (RateRatio{.numerator = 902'736'000'000, .denominator = kScale}));
+  // USD -> EUR -> RUB, each step rounded to 10 decimals: 83.5789278787.
+  EXPECT_EQ(service_.MarketRate(kUsd, kRub, kToday),
+            (RateRatio{.numerator = 835'789'278'787, .denominator = kScale}));
+  // GBP -> USD -> EUR (a manual rate in the chain): 1.175817054.
+  EXPECT_EQ(service_.MarketRate(kGbp, kEur, kToday),
+            (RateRatio{.numerator = 11'758'170'540, .denominator = kScale}));
+}
+
+TEST_F(ConversionServiceTest, MarketRateBelowOneIsWorkedOutTheOtherWay) {
+  constexpr std::int64_t kScale = 10'000'000'000;
+  // 1 USD = 1 / 1.0801 EUR.
+  EXPECT_EQ(service_.MarketRate(kUsd, kEur, kToday),
+            (RateRatio{.numerator = kScale, .denominator = 10'801'000'000}));
+  // 1 KZT = 1 / 495.0214681706 EUR: EUR -> RUB -> KZT keeps more digits than
+  // KZT -> RUB -> EUR (0.0020201144).
+  EXPECT_EQ(service_.MarketRate(kKzt, kEur, kToday),
+            (RateRatio{.numerator = kScale, .denominator = 4'950'214'681'706}));
+}
+
+TEST_F(ConversionServiceTest, MarketRateOfACurrencyToItselfIsOne) {
+  EXPECT_EQ(service_.MarketRate(kRub, kRub, kToday),
+            (RateRatio{.numerator = 1, .denominator = 1}));
+}
+
+TEST_F(ConversionServiceTest, MarketRateNeedsAChainOfRates) {
+  constexpr CurrencyCode kChf("CHF");
+  currencies_.Add(Currency::Create(kChf, 2).value()).value();
+  EXPECT_EQ(service_.MarketRate(kChf, kEur, kToday).error().code,
+            ErrorCode::kNotFound);
+  // Before the first CBR rate there is no RUB rate.
+  EXPECT_EQ(service_.MarketRate(kEur, kRub, Date(2026, 12, 4)).error().code,
+            ErrorCode::kNotFound);
 }
 
 }  // namespace

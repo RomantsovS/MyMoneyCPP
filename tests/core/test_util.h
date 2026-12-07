@@ -9,6 +9,7 @@
 #include "core/currency_code.h"
 #include "core/error.h"
 #include "core/money.h"
+#include "core/rate_ratio.h"
 #include "core/strong_id.h"
 
 namespace mymoney::core {
@@ -37,6 +38,10 @@ inline void PrintTo(const Error& error, std::ostream* os) {
 }
 
 inline void PrintTo(CurrencyCode code, std::ostream* os) { *os << code.code(); }
+
+inline void PrintTo(const RateRatio& rate, std::ostream* os) {
+  *os << rate.numerator << " / " << rate.denominator;
+}
 
 inline void PrintTo(const Money& money, std::ostream* os) {
   *os << money.minor_units() << " (minor units) " << money.currency().code();
