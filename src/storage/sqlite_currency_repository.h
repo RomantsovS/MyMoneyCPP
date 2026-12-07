@@ -19,6 +19,8 @@ class SqliteCurrencyRepository final : public core::CurrencyRepository {
   core::Status Add(const core::Currency& currency) override;
   core::Result<core::Currency> Get(core::CurrencyCode code) override;
   core::Result<std::vector<core::Currency>> List() override;
+  core::Status SetRateSource(core::CurrencyCode code,
+                             core::RateSource source) override;
 
  private:
   sqlite::Database* db_;

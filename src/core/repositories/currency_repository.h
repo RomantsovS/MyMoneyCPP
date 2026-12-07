@@ -19,6 +19,10 @@ class CurrencyRepository {
   // kNotFound if the currency is unknown.
   [[nodiscard]] virtual Result<Currency> Get(CurrencyCode code) = 0;
   [[nodiscard]] virtual Result<std::vector<Currency>> List() = 0;
+  // kNotFound if the currency is unknown. Whether the change is allowed (no
+  // cycle of quote currencies, ADR-0020) is decided by the services.
+  [[nodiscard]] virtual Status SetRateSource(CurrencyCode code,
+                                             RateSource source) = 0;
 };
 
 }  // namespace mymoney::core

@@ -49,7 +49,7 @@ Page {
         TextField {
             Layout.fillWidth: true
             placeholderText: qsTr("Code, e.g. EUR")
-            maximumLength: 3
+            maximumLength: 5
             inputMethodHints: Qt.ImhUppercaseOnly | Qt.ImhNoPredictiveText
             text: CurrencyEditor.code
             onTextEdited: CurrencyEditor.code = text

@@ -8,6 +8,7 @@ set(mymoney_migration_scripts
   migrations/0001_initial.sql
   migrations/0002_unique_names.sql
   migrations/0003_category_groups.sql
+  migrations/0004_exchange_rates.sql
 )
 mymoney_embed_migrations(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/migration_scripts.cpp"
@@ -24,8 +25,12 @@ add_library(mymoney_storage STATIC
   sqlite_category_repository.h
   sqlite_currency_repository.cpp
   sqlite_currency_repository.h
+  sqlite_exchange_rate_repository.cpp
+  sqlite_exchange_rate_repository.h
   sqlite_operation_repository.cpp
   sqlite_operation_repository.h
+  sqlite_setting_repository.cpp
+  sqlite_setting_repository.h
   storage.cpp
   storage.h
   text_mapping.cpp

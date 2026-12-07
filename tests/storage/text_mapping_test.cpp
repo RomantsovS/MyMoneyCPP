@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 
 #include "core/category.h"
+#include "core/currency.h"
 #include "core/error.h"
+#include "core/exchange_rate.h"
 #include "core/operation.h"
 #include "core/test_util.h"
 
@@ -39,6 +41,40 @@ TEST(TextMappingTest, EnumsRoundTrip) {
     EXPECT_EQ(OperationTypeFromText(OperationTypeToText(type)), type);
   }
   EXPECT_FALSE(OperationTypeFromText("Expense").has_value());
+}
+
+TEST(TextMappingTest, RateSourcesRoundTrip) {
+  for (const core::RateSource source : {
+           core::RateSource::kAuto,
+           core::RateSource::kEcb,
+           core::RateSource::kCbr,
+           core::RateSource::kManual,
+           core::RateSource::kOff,
+       }) {
+    EXPECT_EQ(RateSourceFromText(RateSourceToText(source)), source);
+  }
+  EXPECT_EQ(RateSourceFromText("ECB").error().code, core::ErrorCode::kStorage);
+}
+
+TEST(TextMappingTest, RateOriginsRoundTrip) {
+  for (const core::RateOrigin origin : {
+           core::RateOrigin::kEcb,
+           core::RateOrigin::kCbr,
+           core::RateOrigin::kManual,
+       }) {
+    EXPECT_EQ(RateOriginFromText(RateOriginToText(origin)), origin);
+  }
+  EXPECT_EQ(RateOriginFromText("auto").error().code, core::ErrorCode::kStorage);
+}
+
+TEST(TextMappingTest, RateBasesRoundTrip) {
+  for (const core::RateBase base : {
+           core::RateBase::kCurrency,
+           core::RateBase::kQuote,
+       }) {
+    EXPECT_EQ(RateBaseFromText(RateBaseToText(base)), base);
+  }
+  EXPECT_EQ(RateBaseFromText("").error().code, core::ErrorCode::kStorage);
 }
 
 }  // namespace

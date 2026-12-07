@@ -9,7 +9,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -30,6 +32,7 @@
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/exchange_rate_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/setting_repository.h"
 #include "core/strong_id.h"
 
 namespace mymoney::core::test {
@@ -63,17 +66,44 @@ class InMemoryCurrencyRepository final : public CurrencyRepository {
     return result;
   }
 
+  Status SetRateSource(CurrencyCode code, RateSource source) override {
+    const Result<Currency> currency = Get(code);
+    if (!currency) {
+      return std::unexpected(currency.error());
+    }
+    currencies_.insert_or_assign(
+        code, Currency::Create(code, currency->minor_digits(), source).value());
+    return {};
+  }
+
  private:
   std::map<CurrencyCode, Currency> currencies_;
 };
 
 // One rate per currency and day, like the primary key of the exchange_rate
-// table: Put replaces.
+// table: Put replaces. Both currencies must be known, like its foreign keys.
 class InMemoryExchangeRateRepository final : public ExchangeRateRepository {
  public:
+  explicit InMemoryExchangeRateRepository(CurrencyRepository* currencies)
+      : currencies_(currencies) {}
+
   Status Put(const ExchangeRate& rate) override {
+    if (!currencies_->Get(rate.currency()).has_value() ||
+        !currencies_->Get(rate.quote()).has_value()) {
+      return MakeError(ErrorCode::kStorage, "FOREIGN KEY constraint failed");
+    }
     rates_.insert_or_assign(Key{rate.currency(), rate.date()}, rate);
     return {};
+  }
+
+  Result<std::vector<ExchangeRate>> List(CurrencyCode currency) override {
+    std::vector<ExchangeRate> result;
+    for (const auto& [key, rate] : rates_ | std::views::reverse) {
+      if (key.first == currency) {
+        result.push_back(rate);
+      }
+    }
+    return result;
   }
 
   Result<std::optional<ExchangeRate>> GetLatest(
@@ -92,7 +122,27 @@ class InMemoryExchangeRateRepository final : public ExchangeRateRepository {
 
  private:
   using Key = std::pair<CurrencyCode, std::chrono::year_month_day>;
+  CurrencyRepository* currencies_;
   std::map<Key, ExchangeRate> rates_;
+};
+
+class InMemorySettingRepository final : public SettingRepository {
+ public:
+  Result<std::optional<std::string>> Get(std::string_view key) override {
+    const auto it = settings_.find(key);
+    if (it == settings_.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+
+  Status Set(std::string_view key, std::string_view value) override {
+    settings_.insert_or_assign(std::string(key), std::string(value));
+    return {};
+  }
+
+ private:
+  std::map<std::string, std::string, std::less<>> settings_;
 };
 
 class InMemoryAccountRepository final : public AccountRepository {

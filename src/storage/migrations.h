@@ -25,7 +25,9 @@ struct MigrationScript {
 
 // Applies every script newer than the database's schema version, each in its
 // own transaction together with its version update. A database newer than
-// the newest script is refused - it was written by a newer app.
+// the newest script is refused - it was written by a newer app. Foreign keys
+// are off while the scripts run and checked before each script commits; their
+// setting is restored afterwards.
 // Precondition: `scripts` are sorted, with versions 1, 2, 3, ...
 [[nodiscard]] core::Status ApplyMigrations(
     sqlite::Database& db, std::span<const MigrationScript> scripts);

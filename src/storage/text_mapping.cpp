@@ -9,8 +9,10 @@
 
 #include "core/category.h"
 #include "core/check.h"
+#include "core/currency.h"
 #include "core/date_text.h"
 #include "core/error.h"
+#include "core/exchange_rate.h"
 #include "core/operation.h"
 
 namespace mymoney::storage {
@@ -82,6 +84,82 @@ core::Result<core::OperationType> OperationTypeFromText(std::string_view text) {
     return core::OperationType::kTransfer;
   }
   return BadText("operation type", text);
+}
+
+std::string_view RateSourceToText(core::RateSource source) {
+  switch (source) {
+    case core::RateSource::kAuto:
+      return "auto";
+    case core::RateSource::kEcb:
+      return "ecb";
+    case core::RateSource::kCbr:
+      return "cbr";
+    case core::RateSource::kManual:
+      return "manual";
+    case core::RateSource::kOff:
+      return "off";
+  }
+  core::CheckFailed("unknown RateSource", std::source_location::current());
+}
+
+core::Result<core::RateSource> RateSourceFromText(std::string_view text) {
+  for (const core::RateSource source : {
+           core::RateSource::kAuto,
+           core::RateSource::kEcb,
+           core::RateSource::kCbr,
+           core::RateSource::kManual,
+           core::RateSource::kOff,
+       }) {
+    if (text == RateSourceToText(source)) {
+      return source;
+    }
+  }
+  return BadText("rate source", text);
+}
+
+std::string_view RateOriginToText(core::RateOrigin origin) {
+  switch (origin) {
+    case core::RateOrigin::kEcb:
+      return "ecb";
+    case core::RateOrigin::kCbr:
+      return "cbr";
+    case core::RateOrigin::kManual:
+      return "manual";
+  }
+  core::CheckFailed("unknown RateOrigin", std::source_location::current());
+}
+
+core::Result<core::RateOrigin> RateOriginFromText(std::string_view text) {
+  for (const core::RateOrigin origin : {
+           core::RateOrigin::kEcb,
+           core::RateOrigin::kCbr,
+           core::RateOrigin::kManual,
+       }) {
+    if (text == RateOriginToText(origin)) {
+      return origin;
+    }
+  }
+  return BadText("rate origin", text);
+}
+
+std::string_view RateBaseToText(core::RateBase base) {
+  switch (base) {
+    case core::RateBase::kCurrency:
+      return "currency";
+    case core::RateBase::kQuote:
+      return "quote";
+  }
+  core::CheckFailed("unknown RateBase", std::source_location::current());
+}
+
+core::Result<core::RateBase> RateBaseFromText(std::string_view text) {
+  for (const core::RateBase base :
+       {core::RateBase::kCurrency, core::RateBase::kQuote}) {
+    if (text == RateBaseToText(base)) {
+      return base;
+    }
+  }
+  return BadText("rate base", text);
 }
 
 }  // namespace mymoney::storage

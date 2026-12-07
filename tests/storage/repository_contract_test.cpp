@@ -2,6 +2,8 @@
 // the SQLite repositories. If the two ever behave differently, a test fails -
 // so the fast M1 service tests on fakes stay meaningful for the real app.
 
+#include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +18,7 @@
 #include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/exchange_rate.h"
 #include "core/fakes/in_memory_repositories.h"
 #include "core/money.h"
 #include "core/operation.h"
@@ -25,7 +28,9 @@
 #include "storage/sqlite_account_repository.h"
 #include "storage/sqlite_category_repository.h"
 #include "storage/sqlite_currency_repository.h"
+#include "storage/sqlite_exchange_rate_repository.h"
 #include "storage/sqlite_operation_repository.h"
+#include "storage/sqlite_setting_repository.h"
 #include "storage/storage.h"
 
 namespace mymoney::core::test {
@@ -37,6 +42,8 @@ struct InMemoryRepositories {
   InMemoryAccountRepository accounts;
   InMemoryCategoryRepository categories;
   InMemoryOperationRepository operations{&categories};
+  InMemoryExchangeRateRepository rates{&currencies};
+  InMemorySettingRepository settings;
 };
 
 struct SqliteRepositories {
@@ -46,6 +53,8 @@ struct SqliteRepositories {
   storage::SqliteAccountRepository accounts{&db};
   storage::SqliteCategoryRepository categories{&db};
   storage::SqliteOperationRepository operations{&db};
+  storage::SqliteExchangeRateRepository rates{&db};
+  storage::SqliteSettingRepository settings{&db};
 };
 
 template <typename Repositories>
@@ -127,6 +136,49 @@ TYPED_TEST(RepositoryContractTest, ListsCurrenciesByCode) {
   ASSERT_EQ(list->size(), 2U);
   EXPECT_EQ(list->front().code(), kEur);
   EXPECT_EQ(list->back().code(), kUsd);
+}
+
+TYPED_TEST(RepositoryContractTest, StoresCodesOfFiveLetters) {
+  const CurrencyCode usdt("USDT");
+  ASSERT_TRUE(this->repos_.currencies.Add(Currency::Create(usdt, 2).value()));
+
+  EXPECT_EQ(this->repos_.currencies.Get(usdt)->code().code(), "USDT");
+  // Sorted as text: USD < USDT.
+  const Result<std::vector<Currency>> list = this->repos_.currencies.List();
+  ASSERT_TRUE(list.has_value()) << list.error().message;
+  ASSERT_EQ(list->size(), 3U);
+  EXPECT_EQ(list->back().code(), usdt);
+}
+
+TYPED_TEST(RepositoryContractTest, StoresAndChangesTheRateSource) {
+  const CurrencyCode kzt("KZT");
+  ASSERT_TRUE(this->repos_.currencies.Add(
+      Currency::Create(kzt, 2, RateSource::kCbr).value()));
+  EXPECT_EQ(this->repos_.currencies.Get(kEur)->rate_source(),
+            RateSource::kAuto);
+  EXPECT_EQ(this->repos_.currencies.Get(kzt)->rate_source(), RateSource::kCbr);
+
+  for (const RateSource source : {
+           RateSource::kAuto,
+           RateSource::kEcb,
+           RateSource::kCbr,
+           RateSource::kManual,
+           RateSource::kOff,
+       }) {
+    ASSERT_TRUE(this->repos_.currencies.SetRateSource(kzt, source));
+    const Result<Currency> stored = this->repos_.currencies.Get(kzt);
+    ASSERT_TRUE(stored.has_value()) << stored.error().message;
+    EXPECT_EQ(stored->rate_source(), source);
+    EXPECT_EQ(stored->minor_digits(), 2);
+  }
+}
+
+TYPED_TEST(RepositoryContractTest, RateSourceOfUnknownCurrencyIsNotFound) {
+  const Status status = this->repos_.currencies.SetRateSource(
+      CurrencyCode("JPY"), RateSource::kManual);
+
+  ASSERT_FALSE(status.has_value());
+  EXPECT_EQ(status.error().code, ErrorCode::kNotFound);
 }
 
 // --- Accounts
@@ -659,6 +711,126 @@ TYPED_TEST(RepositoryContractTest, SumsSignedMovementsUpToADate) {
   EXPECT_EQ(operations.SumMovements(cash.id, std::nullopt), 5000);
   EXPECT_EQ(operations.SumMovements(card.id, Date(2026, 10, 14)), 295000);
   EXPECT_EQ(operations.SumMovements(card.id, Date(2026, 9, 30)), 0);
+}
+
+// --- Exchange rates
+// -----------------------------------------------------------
+
+// "1 EUR = value / 10^8 USD", as the ECB publishes it.
+ExchangeRate UsdRate(std::chrono::year_month_day date, std::int64_t value,
+                     RateOrigin origin = RateOrigin::kEcb) {
+  return ExchangeRate::Create({
+                                  .currency = kUsd,
+                                  .quote = kEur,
+                                  .date = date,
+                                  .base = RateBase::kQuote,
+                                  .units = 1,
+                                  .value = value,
+                                  .origin = origin,
+                              })
+      .value();
+}
+
+TYPED_TEST(RepositoryContractTest, StoresEveryFieldOfARate) {
+  const CurrencyCode rub("RUB");
+  const CurrencyCode kzt("KZT");
+  ASSERT_TRUE(this->repos_.currencies.Add(Currency::Create(rub, 2).value()));
+  ASSERT_TRUE(this->repos_.currencies.Add(Currency::Create(kzt, 2).value()));
+  // "100 KZT = 18.2363 RUB", as the CBR publishes it.
+  const ExchangeRate rate =
+      ExchangeRate::Create({
+                               .currency = kzt,
+                               .quote = rub,
+                               .date = Date(2026, 12, 5),
+                               .base = RateBase::kCurrency,
+                               .units = 100,
+                               .value = 1'823'630'000,
+                               .origin = RateOrigin::kCbr,
+                           })
+          .value();
+
+  ASSERT_TRUE(this->repos_.rates.Put(rate));
+
+  EXPECT_EQ(this->repos_.rates.GetLatest(kzt, Date(2026, 12, 5)).value(), rate);
+}
+
+TYPED_TEST(RepositoryContractTest, GetsTheLatestRateOnOrBeforeADate) {
+  auto& rates = this->repos_.rates;
+  const ExchangeRate first = UsdRate(Date(2026, 12, 1), 108'000'000);
+  const ExchangeRate second = UsdRate(Date(2026, 12, 4), 108'010'000);
+  ASSERT_TRUE(rates.Put(second));
+  ASSERT_TRUE(rates.Put(first));
+
+  EXPECT_EQ(rates.GetLatest(kUsd, Date(2026, 11, 30)).value(),
+            std::optional<ExchangeRate>());
+  EXPECT_EQ(rates.GetLatest(kUsd, Date(2026, 12, 1)).value(), first);
+  EXPECT_EQ(rates.GetLatest(kUsd, Date(2026, 12, 3)).value(), first);
+  EXPECT_EQ(rates.GetLatest(kUsd, Date(2026, 12, 4)).value(), second);
+  EXPECT_EQ(rates.GetLatest(kUsd, Date(2027, 1, 1)).value(), second);
+  // Another currency's rates are not mixed in.
+  EXPECT_EQ(rates.GetLatest(kEur, Date(2027, 1, 1)).value(),
+            std::optional<ExchangeRate>());
+}
+
+TYPED_TEST(RepositoryContractTest, ARateReplacesTheRateOfTheSameDay) {
+  auto& rates = this->repos_.rates;
+  ASSERT_TRUE(rates.Put(UsdRate(Date(2026, 12, 4), 108'010'000)));
+  const ExchangeRate manual =
+      UsdRate(Date(2026, 12, 4), 107'500'000, RateOrigin::kManual);
+
+  ASSERT_TRUE(rates.Put(manual));
+
+  EXPECT_EQ(rates.List(kUsd), std::vector<ExchangeRate>{manual});
+}
+
+TYPED_TEST(RepositoryContractTest, ListsTheRatesOfACurrencyNewestFirst) {
+  auto& rates = this->repos_.rates;
+  const ExchangeRate first = UsdRate(Date(2026, 12, 1), 108'000'000);
+  const ExchangeRate second = UsdRate(Date(2026, 12, 4), 108'010'000);
+  ASSERT_TRUE(rates.Put(first));
+  ASSERT_TRUE(rates.Put(second));
+
+  EXPECT_EQ(rates.List(kUsd), (std::vector<ExchangeRate>{second, first}));
+  EXPECT_EQ(rates.List(kEur), std::vector<ExchangeRate>{});
+}
+
+// The foreign keys of exchange_rate; the fake mirrors them.
+TYPED_TEST(RepositoryContractTest, StorageRejectsRatesOfUnknownCurrencies) {
+  const CurrencyCode gbp("GBP");
+  for (const auto& [currency, quote] :
+       {std::pair{gbp, kUsd}, std::pair{kUsd, gbp}}) {
+    const Status status = this->repos_.rates.Put(
+        ExchangeRate::Create({
+                                 .currency = currency,
+                                 .quote = quote,
+                                 .date = Date(2026, 12, 1),
+                                 .value = 127'000'000,
+                             })
+            .value());
+
+    ASSERT_FALSE(status.has_value());
+    EXPECT_EQ(status.error().code, ErrorCode::kStorage);
+  }
+}
+
+// --- Settings
+// -----------------------------------------------------------------
+
+TYPED_TEST(RepositoryContractTest, ASettingNeverSetIsEmpty) {
+  EXPECT_EQ(this->repos_.settings.Get("display_currency").value(),
+            std::optional<std::string>());
+}
+
+TYPED_TEST(RepositoryContractTest, StoresAndReplacesSettings) {
+  auto& settings = this->repos_.settings;
+  ASSERT_TRUE(settings.Set("display_currency", "EUR"));
+  ASSERT_TRUE(settings.Set("note", "Курс ЦБ"));
+  ASSERT_TRUE(settings.Set("display_currency", "RUB"));
+
+  EXPECT_EQ(settings.Get("display_currency").value(),
+            std::optional<std::string>("RUB"));
+  EXPECT_EQ(settings.Get("note").value(),
+            std::optional<std::string>("Курс ЦБ"));
 }
 
 }  // namespace

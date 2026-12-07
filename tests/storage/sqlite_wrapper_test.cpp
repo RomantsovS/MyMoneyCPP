@@ -96,15 +96,18 @@ TEST_F(SqliteWrapperTest, CommittedTransactionIsKept) {
 TEST(SchemaTest, RejectsInvalidDataFromAnyWriter) {
   Database db = OpenStorage(":memory:").value();
 
-  // CHECK: a currency code is three capital letters.
-  EXPECT_FALSE(db.Run("INSERT INTO currency VALUES ('eur', 2)"));
+  // CHECK: a currency code is 3 to 5 capital letters.
+  EXPECT_FALSE(
+      db.Run("INSERT INTO currency (code, minor_digits) VALUES ('eur', 2)"));
   // STRICT: minor_digits must be an INTEGER.
-  EXPECT_FALSE(db.Run("INSERT INTO currency VALUES ('EUR', 'two')"));
+  EXPECT_FALSE(db.Run(
+      "INSERT INTO currency (code, minor_digits) VALUES ('EUR', 'two')"));
   // FOREIGN KEY: an account needs a known currency.
   EXPECT_FALSE(
       db.Run("INSERT INTO account (name, currency) VALUES ('A', 'XXX')"));
   // CHECK: no blank names.
-  ASSERT_TRUE(db.Run("INSERT INTO currency VALUES ('EUR', 2)"));
+  ASSERT_TRUE(
+      db.Run("INSERT INTO currency (code, minor_digits) VALUES ('EUR', 2)"));
   EXPECT_FALSE(
       db.Run("INSERT INTO account (name, currency) VALUES (' ', 'EUR')"));
   // CHECK: dates are ISO text.

@@ -9,12 +9,16 @@
 #include <gtest/gtest.h>
 
 #include "core/category.h"
+#include "core/currency.h"
+#include "core/currency_code.h"
 #include "core/error.h"
 #include "core/operation.h"
 #include "core/strong_id.h"
 #include "storage/sqlite/database.h"
 #include "storage/sqlite/statement.h"
+#include "storage/sqlite_account_repository.h"
 #include "storage/sqlite_category_repository.h"
+#include "storage/sqlite_currency_repository.h"
 #include "storage/sqlite_operation_repository.h"
 #include "storage/storage.h"
 
@@ -99,6 +103,94 @@ TEST_F(MigrationsTest, FailingScriptLeavesNoTrace) {
   EXPECT_EQ(SchemaVersion(db_), 1);
   EXPECT_TRUE(TableExists(db_, "first"));
   EXPECT_FALSE(TableExists(db_, "second"));
+}
+
+bool ForeignKeysOn(sqlite::Database& db) {
+  sqlite::Statement pragma = db.Prepare("PRAGMA foreign_keys").value();
+  EXPECT_TRUE(pragma.Step().value());
+  return pragma.Column<bool>(0);
+}
+
+TEST(EmbeddedMigrationsTest, ForeignKeysAreOnAfterOpening) {
+  sqlite::Database db = OpenStorage(":memory:").value();
+
+  EXPECT_TRUE(ForeignKeysOn(db));
+}
+
+// Scripts run with foreign keys off (so a table can be rebuilt), but a script
+// that leaves a broken reference is still refused.
+TEST_F(MigrationsTest, ScriptThatBreaksAForeignKeyIsRolledBack) {
+  ASSERT_TRUE(db_.Execute("PRAGMA foreign_keys = ON"));
+  const std::array<MigrationScript, 2> scripts{
+      MigrationScript{
+          .version = 1,
+          .name = "0001_tables.sql",
+          .sql = "CREATE TABLE parent (id INTEGER PRIMARY KEY);"
+                 "CREATE TABLE child (parent_id INTEGER "
+                 "REFERENCES parent (id));",
+      },
+      MigrationScript{
+          .version = 2,
+          .name = "0002_orphan.sql",
+          .sql = "INSERT INTO child (parent_id) VALUES (7);",
+      },
+  };
+
+  const core::Status status = ApplyMigrations(db_, scripts);
+
+  ASSERT_FALSE(status.has_value());
+  EXPECT_EQ(status.error().code, core::ErrorCode::kStorage);
+  EXPECT_EQ(SchemaVersion(db_), 1);
+  sqlite::Statement count = db_.Prepare("SELECT COUNT(*) FROM child").value();
+  ASSERT_TRUE(count.Step().value());
+  EXPECT_EQ(count.Column<std::int64_t>(0), 0);
+  EXPECT_TRUE(ForeignKeysOn(db_));  // restored after the failure
+}
+
+TEST_F(MigrationsTest, LeavesForeignKeysOffIfTheyWereOff) {
+  ASSERT_TRUE(db_.Execute("PRAGMA foreign_keys = OFF"));
+
+  ASSERT_TRUE(ApplyMigrations(db_, kTwoScripts));
+
+  EXPECT_FALSE(ForeignKeysOn(db_));
+}
+
+// Migration 0004 (ADR-0020) rebuilds the currency table that accounts refer
+// to: the currencies and accounts of schema 3 stay, and the new rules apply.
+TEST(ExchangeRatesMigrationTest, KeepsCurrenciesAndAccounts) {
+  sqlite::Database db = sqlite::Database::Open(":memory:").value();
+  ASSERT_TRUE(db.Execute("PRAGMA foreign_keys = ON"));
+  ASSERT_TRUE(ApplyMigrations(db, EmbeddedMigrationScripts().first(3)));
+  const core::Status setup = db.Execute(R"sql(
+      INSERT INTO currency (code, minor_digits) VALUES ('EUR', 2), ('JPY', 0);
+      INSERT INTO account (id, name, currency) VALUES (1, 'Cash', 'JPY');
+  )sql");
+  ASSERT_TRUE(setup.has_value()) << setup.error().message;
+
+  const core::Status migrated = ApplyMigrations(db, EmbeddedMigrationScripts());
+  ASSERT_TRUE(migrated.has_value()) << migrated.error().message;
+
+  SqliteCurrencyRepository currencies(&db);
+  const core::CurrencyCode jpy("JPY");
+  EXPECT_EQ(currencies.Get(jpy),
+            core::Currency::Create(jpy, 0, core::RateSource::kAuto));
+  EXPECT_EQ(currencies.List()->size(), 2U);
+  SqliteAccountRepository accounts(&db);
+  EXPECT_EQ(accounts.Get(core::AccountId(1))->currency, jpy);
+
+  // Codes of 3 to 5 capital letters only.
+  EXPECT_TRUE(db.Execute(
+      "INSERT INTO currency (code, minor_digits) VALUES ('USDT', 2)"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO currency (code, minor_digits) VALUES ('usdt', 2)"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO currency (code, minor_digits) VALUES ('ABCDEF', 2)"));
+  // account.currency refers to the new table, and foreign keys are on again.
+  EXPECT_TRUE(ForeignKeysOn(db));
+  EXPECT_TRUE(db.Execute(
+      "INSERT INTO account (name, currency) VALUES ('Wallet', 'USDT')"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO account (name, currency) VALUES ('Card', 'GBP')"));
 }
 
 // Migration 0003 (ADR-0015) converts the data of schema 2: a category with

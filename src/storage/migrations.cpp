@@ -18,6 +18,33 @@
 namespace mymoney::storage {
 namespace {
 
+core::Result<bool> ForeignKeysEnabled(sqlite::Database& db) {
+  core::Result<sqlite::Statement> pragma = db.Prepare("PRAGMA foreign_keys");
+  if (!pragma) {
+    return std::unexpected(std::move(pragma).error());
+  }
+  return pragma->Step().transform(
+      [&](bool has_row) { return has_row && pragma->Column<bool>(0); });
+}
+
+// Fails if any row refers to a row that does not exist.
+core::Status CheckForeignKeys(sqlite::Database& db) {
+  core::Result<sqlite::Statement> check =
+      db.Prepare("PRAGMA foreign_key_check");
+  if (!check) {
+    return std::unexpected(std::move(check).error());
+  }
+  return check->Step().and_then([&](bool has_row) -> core::Status {
+    if (has_row) {
+      return core::MakeError(
+          core::ErrorCode::kStorage,
+          std::format("a row of table {} refers to a missing row",
+                      check->Column<std::string>(0)));
+    }
+    return {};
+  });
+}
+
 core::Status ApplyOne(sqlite::Database& db, const MigrationScript& script) {
   core::Result<sqlite::Transaction> transaction =
       sqlite::Transaction::Begin(db);
@@ -26,6 +53,7 @@ core::Status ApplyOne(sqlite::Database& db, const MigrationScript& script) {
   }
   // Script and version update in one transaction: either both or neither.
   core::Status status = db.Execute(std::string(script.sql))
+                            .and_then([&] { return CheckForeignKeys(db); })
                             .and_then([&] {
                               return db.Execute(std::format(
                                   "PRAGMA user_version = {}", script.version));
@@ -78,13 +106,37 @@ core::Status ApplyMigrations(sqlite::Database& db,
                     *current, newest));
   }
 
-  for (const MigrationScript& script :
-       scripts.subspan(static_cast<std::size_t>(*current))) {
-    if (core::Status status = ApplyOne(db, script); !status) {
-      return status;
+  const std::span<const MigrationScript> pending =
+      scripts.subspan(static_cast<std::size_t>(*current));
+  if (pending.empty()) {
+    return {};
+  }
+
+  // A script may rebuild a table that other tables refer to (0004 rebuilds
+  // currency). Dropping the old table would break the foreign keys, and
+  // PRAGMA foreign_keys has no effect inside a transaction - so they are off
+  // while the scripts run, and each script checks them before it commits.
+  const core::Result<bool> foreign_keys = ForeignKeysEnabled(db);
+  if (!foreign_keys) {
+    return std::unexpected(foreign_keys.error());
+  }
+  if (core::Status off = db.Execute("PRAGMA foreign_keys = OFF"); !off) {
+    return off;
+  }
+  core::Status status;
+  for (const MigrationScript& script : pending) {
+    status = ApplyOne(db, script);
+    if (!status) {
+      break;
     }
   }
-  return {};
+  if (*foreign_keys) {
+    core::Status on = db.Execute("PRAGMA foreign_keys = ON");
+    if (status && !on) {
+      status = std::move(on);
+    }
+  }
+  return status;
 }
 
 }  // namespace mymoney::storage

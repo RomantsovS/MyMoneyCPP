@@ -34,6 +34,7 @@ add_library(mymoney_core STATIC
   repositories/currency_repository.h
   repositories/exchange_rate_repository.h
   repositories/operation_repository.h
+  repositories/setting_repository.h
 
   services/account_service.cpp
   services/account_service.h

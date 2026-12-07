@@ -11,10 +11,10 @@ Result<CurrencyCode> CurrencyCode::Parse(std::string_view text) {
   if (!IsValid(text)) {
     return MakeError(
         ErrorCode::kInvalidArgument,
-        std::format("invalid currency code '{}': expected 3 letters A-Z",
-                    text));
+        std::format("invalid currency code '{}': expected {} to {} letters A-Z",
+                    text, kMinLength, kMaxLength));
   }
-  return CurrencyCode(ToLetters(text));
+  return CurrencyCode(ToLetters(text), text.size());
 }
 
 }  // namespace mymoney::core

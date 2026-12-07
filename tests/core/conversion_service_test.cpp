@@ -83,7 +83,7 @@ class ConversionServiceTest : public ::testing::Test {
       std::chrono::year{2026}, std::chrono::month{12}, std::chrono::day{7}};
 
   InMemoryCurrencyRepository currencies_;
-  InMemoryExchangeRateRepository rates_;
+  InMemoryExchangeRateRepository rates_{&currencies_};
   ConversionService service_{&currencies_, &rates_};
 };
 
@@ -115,7 +115,7 @@ TEST_F(ConversionServiceTest, MeetsAtTheFirstSharedCurrency) {
   InMemoryCurrencyRepository currencies;
   currencies.Add(Currency::Create(kGbp, 2).value()).value();
   currencies.Add(Currency::Create(kUsd, 2).value()).value();
-  InMemoryExchangeRateRepository rates;
+  InMemoryExchangeRateRepository rates{&currencies};
   rates
       .Put(ExchangeRate::Create({
                                     .currency = kGbp,

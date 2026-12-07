@@ -9,7 +9,9 @@
 #include <string_view>
 
 #include "core/category.h"
+#include "core/currency.h"
 #include "core/error.h"
+#include "core/exchange_rate.h"
 #include "core/operation.h"
 
 namespace mymoney::storage {
@@ -25,6 +27,18 @@ namespace mymoney::storage {
 
 [[nodiscard]] std::string_view OperationTypeToText(core::OperationType type);
 [[nodiscard]] core::Result<core::OperationType> OperationTypeFromText(
+    std::string_view text);
+
+[[nodiscard]] std::string_view RateSourceToText(core::RateSource source);
+[[nodiscard]] core::Result<core::RateSource> RateSourceFromText(
+    std::string_view text);
+
+[[nodiscard]] std::string_view RateOriginToText(core::RateOrigin origin);
+[[nodiscard]] core::Result<core::RateOrigin> RateOriginFromText(
+    std::string_view text);
+
+[[nodiscard]] std::string_view RateBaseToText(core::RateBase base);
+[[nodiscard]] core::Result<core::RateBase> RateBaseFromText(
     std::string_view text);
 
 }  // namespace mymoney::storage
