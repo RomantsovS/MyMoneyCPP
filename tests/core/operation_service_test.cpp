@@ -248,6 +248,10 @@ class MockOperationRepository : public OperationRepository {
               (AccountId account_id,
                std::optional<std::chrono::year_month_day> up_to),
               (override));
+  MOCK_METHOD(Result<LowestBalance>, FindLowestBalance,
+              (AccountId account_id, std::chrono::year_month_day from,
+               std::optional<std::chrono::year_month_day> before),
+              (override));
 };
 
 TEST_F(OperationServiceTest, NeverStoresAnOperationThatBreaksARule) {

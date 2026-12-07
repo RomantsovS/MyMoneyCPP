@@ -43,6 +43,10 @@ class SqliteOperationRepository final : public core::OperationRepository {
       core::AccountId account_id,
       std::optional<std::chrono::year_month_day> up_to) override;
 
+  core::Result<core::LowestBalance> FindLowestBalance(
+      core::AccountId account_id, std::chrono::year_month_day from,
+      std::optional<std::chrono::year_month_day> before) override;
+
  private:
   sqlite::Database* db_;
 };

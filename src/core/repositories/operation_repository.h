@@ -36,6 +36,15 @@ struct OperationFilter {
   std::optional<int> limit = std::nullopt;  // at most this many, in `order`
 };
 
+// The lowest end-of-day balance of an account in a range of days
+// (ADR-0021), in minor units of its currency.
+struct LowestBalance {
+  std::chrono::year_month_day date;  // the first day it is reached
+  std::int64_t minor_units;
+
+  friend bool operator==(const LowestBalance&, const LowestBalance&) = default;
+};
+
 // Storage of operations and their movements. Implemented with SQLite in M2.
 // Validation is the job of OperationService; a repository only stores.
 class OperationRepository {
@@ -78,6 +87,17 @@ class OperationRepository {
   [[nodiscard]] virtual Result<std::int64_t> SumMovements(
       AccountId account_id,
       std::optional<std::chrono::year_month_day> up_to) = 0;
+
+  // The lowest end-of-day balance of an account on the days from `from` up
+  // to, but not including, `before` (to the end of its history if nullopt).
+  // The balance at the end of `from` always counts; after it only days with
+  // movements can be lower. There is no order within a day. Of equal
+  // balances the earliest day is returned. In SQL a running sum (window
+  // function), so the movements are never loaded.
+  // Precondition: before > from.
+  [[nodiscard]] virtual Result<LowestBalance> FindLowestBalance(
+      AccountId account_id, std::chrono::year_month_day from,
+      std::optional<std::chrono::year_month_day> before) = 0;
 };
 
 }  // namespace mymoney::core

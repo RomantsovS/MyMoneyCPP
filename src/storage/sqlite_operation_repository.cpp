@@ -369,4 +369,53 @@ core::Result<std::int64_t> SqliteOperationRepository::SumMovements(
   });
 }
 
+core::Result<core::LowestBalance> SqliteOperationRepository::FindLowestBalance(
+    core::AccountId account_id, std::chrono::year_month_day from,
+    std::optional<std::chrono::year_month_day> before) {
+  core::Check(!before.has_value() || *before > from,
+              "FindLowestBalance needs before > from");
+  const core::Result<std::int64_t> at_from = SumMovements(account_id, from);
+  if (!at_from) {
+    return std::unexpected(at_from.error());
+  }
+  core::LowestBalance lowest{.date = from, .minor_units = *at_from};
+
+  // The balance at the end of each later day with movements: a running sum
+  // of the daily totals over the whole history, then the lowest in range.
+  core::Result<sqlite::Statement> select = db_->Prepare(
+      R"sql(
+        WITH days AS (
+          SELECT o.date AS date, SUM(m.amount_minor) AS total
+          FROM movement m JOIN operation o ON o.id = m.operation_id
+          WHERE m.account_id = ?1
+          GROUP BY o.date
+        ),
+        balances AS (
+          SELECT date, SUM(total) OVER (ORDER BY date) AS balance FROM days
+        )
+        SELECT date, balance FROM balances
+        WHERE date > ?2 AND (?3 IS NULL OR date < ?3)
+        ORDER BY balance, date
+        LIMIT 1
+      )sql",
+      account_id.value(), DateToText(from), before.transform(DateToText));
+  if (!select) {
+    return std::unexpected(std::move(select).error());
+  }
+  const core::Result<bool> has_row = select->Step();
+  if (!has_row) {
+    return std::unexpected(has_row.error());
+  }
+  if (!*has_row || select->Column<std::int64_t>(1) >= lowest.minor_units) {
+    return lowest;
+  }
+  return DateFromText(select->Column<std::string>(0))
+      .transform([&](std::chrono::year_month_day date) {
+        return core::LowestBalance{
+            .date = date,
+            .minor_units = select->Column<std::int64_t>(1),
+        };
+      });
+}
+
 }  // namespace mymoney::storage

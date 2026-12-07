@@ -26,6 +26,9 @@ class AccountRepository {
   // kNotFound if there is no account with this id.
   [[nodiscard]] virtual Status SetArchived(AccountId id, bool archived) = 0;
   // kNotFound if there is no account with this id.
+  [[nodiscard]] virtual Status SetAllowNegative(AccountId id,
+                                                bool allow_negative) = 0;
+  // kNotFound if there is no account with this id.
   [[nodiscard]] virtual Status Rename(AccountId id, std::string_view name) = 0;
 };
 

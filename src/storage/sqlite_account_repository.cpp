@@ -19,21 +19,32 @@ namespace mymoney::storage {
 namespace {
 
 constexpr std::string_view kSelectAccount =
-    "SELECT id, name, currency, archived FROM account";
+    "SELECT id, name, currency, archived, allow_negative FROM account";
 
-// Reads a row (id, name, currency, archived).
+// Reads a row (id, name, currency, archived, allow_negative).
 core::Result<core::Account> ReadAccount(const sqlite::Statement& row) {
   return core::CurrencyCode::Parse(row.Column<std::string>(2))
       .transform([&](core::CurrencyCode currency) {
-        return core::Account{.id = core::AccountId(row.Column<std::int64_t>(0)),
-                             .name = row.Column<std::string>(1),
-                             .currency = currency,
-                             .archived = row.Column<bool>(3)};
+        return core::Account{
+            .id = core::AccountId(row.Column<std::int64_t>(0)),
+            .name = row.Column<std::string>(1),
+            .currency = currency,
+            .archived = row.Column<bool>(3),
+            .allow_negative = row.Column<bool>(4),
+        };
       });
 }
 
 std::string NotFoundMessage(core::AccountId id) {
   return std::format("no account with id {}", id.value());
+}
+
+// kNotFound if the UPDATE that just ran found no account `id`.
+core::Status FoundAccount(const sqlite::Database& db, core::AccountId id) {
+  if (db.ChangedRows() == 0) {
+    return core::MakeError(core::ErrorCode::kNotFound, NotFoundMessage(id));
+  }
+  return {};
 }
 
 }  // namespace
@@ -46,13 +57,18 @@ SqliteAccountRepository::SqliteAccountRepository(sqlite::Database* db)
 core::Result<core::Account> SqliteAccountRepository::Add(
     const core::NewAccount& account) {
   return db_
-      ->Run("INSERT INTO account (name, currency) VALUES (?1, ?2)",
-            account.name, account.currency.code())
+      ->Run(
+          "INSERT INTO account (name, currency, allow_negative) "
+          "VALUES (?1, ?2, ?3)",
+          account.name, account.currency.code(), account.allow_negative)
       .transform([&] {
-        return core::Account{.id = core::AccountId(db_->LastInsertId()),
-                             .name = account.name,
-                             .currency = account.currency,
-                             .archived = false};
+        return core::Account{
+            .id = core::AccountId(db_->LastInsertId()),
+            .name = account.name,
+            .currency = account.currency,
+            .archived = false,
+            .allow_negative = account.allow_negative,
+        };
       });
 }
 
@@ -79,26 +95,22 @@ core::Status SqliteAccountRepository::SetArchived(core::AccountId id,
   return db_
       ->Run("UPDATE account SET archived = ?2 WHERE id = ?1", id.value(),
             archived)
-      .and_then([&]() -> core::Status {
-        if (db_->ChangedRows() == 0) {
-          return core::MakeError(core::ErrorCode::kNotFound,
-                                 NotFoundMessage(id));
-        }
-        return {};
-      });
+      .and_then([&] { return FoundAccount(*db_, id); });
+}
+
+core::Status SqliteAccountRepository::SetAllowNegative(core::AccountId id,
+                                                       bool allow_negative) {
+  return db_
+      ->Run("UPDATE account SET allow_negative = ?2 WHERE id = ?1", id.value(),
+            allow_negative)
+      .and_then([&] { return FoundAccount(*db_, id); });
 }
 
 core::Status SqliteAccountRepository::Rename(core::AccountId id,
                                              std::string_view name) {
   return db_
       ->Run("UPDATE account SET name = ?2 WHERE id = ?1", id.value(), name)
-      .and_then([&]() -> core::Status {
-        if (db_->ChangedRows() == 0) {
-          return core::MakeError(core::ErrorCode::kNotFound,
-                                 NotFoundMessage(id));
-        }
-        return {};
-      });
+      .and_then([&] { return FoundAccount(*db_, id); });
 }
 
 }  // namespace mymoney::storage

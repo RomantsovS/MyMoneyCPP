@@ -16,6 +16,7 @@ namespace mymoney::core {
 struct NewAccount {
   std::string name;
   CurrencyCode currency;
+  bool allow_negative = false;  // see Account
 };
 
 // A stored account. Every account holds money in exactly one currency.
@@ -24,6 +25,9 @@ struct Account {
   std::string name;
   CurrencyCode currency;
   bool archived = false;  // archived accounts get no new operations
+  // A credit card or a loan: going below zero is normal, so saving an
+  // operation never warns about it (ADR-0021).
+  bool allow_negative = false;
 
   friend bool operator==(const Account&, const Account&) = default;
 };

@@ -22,6 +22,7 @@
 
 #include "core/account.h"
 #include "core/category.h"
+#include "core/check.h"
 #include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
@@ -154,10 +155,13 @@ class InMemoryAccountRepository final : public AccountRepository {
                        "UNIQUE constraint failed: account.name");
     }
     const AccountId id(next_id_++);
-    const Account stored{.id = id,
-                         .name = account.name,
-                         .currency = account.currency,
-                         .archived = false};
+    const Account stored{
+        .id = id,
+        .name = account.name,
+        .currency = account.currency,
+        .archived = false,
+        .allow_negative = account.allow_negative,
+    };
     accounts_.emplace(id, stored);
     return stored;
   }
@@ -194,6 +198,15 @@ class InMemoryAccountRepository final : public AccountRepository {
       return NotFound(id);
     }
     it->second.archived = archived;
+    return {};
+  }
+
+  Status SetAllowNegative(AccountId id, bool allow_negative) override {
+    const auto it = accounts_.find(id);
+    if (it == accounts_.end()) {
+      return NotFound(id);
+    }
+    it->second.allow_negative = allow_negative;
     return {};
   }
 
@@ -442,6 +455,35 @@ class InMemoryOperationRepository final : public OperationRepository {
       }
     }
     return sum;
+  }
+
+  Result<LowestBalance> FindLowestBalance(
+      AccountId account_id, std::chrono::year_month_day from,
+      std::optional<std::chrono::year_month_day> before) override {
+    Check(!before.has_value() || *before > from,
+          "FindLowestBalance needs before > from");
+    // The daily totals after `from`, in date order.
+    std::map<std::chrono::year_month_day, std::int64_t> totals;
+    for (const Operation& operation : operations_) {
+      const std::chrono::year_month_day date = operation.draft.date();
+      if (date <= from || (before.has_value() && date >= *before)) {
+        continue;
+      }
+      for (const Movement& movement : operation.draft.movements()) {
+        if (movement.account_id == account_id) {
+          totals[date] += movement.amount.minor_units();
+        }
+      }
+    }
+    std::int64_t balance = SumMovements(account_id, from).value();
+    LowestBalance lowest{.date = from, .minor_units = balance};
+    for (const auto& [date, total] : totals) {
+      balance += total;
+      if (balance < lowest.minor_units) {
+        lowest = {.date = date, .minor_units = balance};
+      }
+    }
+    return lowest;
   }
 
   // Fake-only: how many operations are stored.

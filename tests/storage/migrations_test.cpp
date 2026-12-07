@@ -193,6 +193,25 @@ TEST(ExchangeRatesMigrationTest, KeepsCurrenciesAndAccounts) {
       "INSERT INTO account (name, currency) VALUES ('Card', 'GBP')"));
 }
 
+// Migration 0005 (ADR-0021): existing accounts may not go below zero.
+TEST(AllowNegativeMigrationTest, ExistingAccountsWarn) {
+  sqlite::Database db = sqlite::Database::Open(":memory:").value();
+  ASSERT_TRUE(ApplyMigrations(db, EmbeddedMigrationScripts().first(4)));
+  const core::Status setup = db.Execute(R"sql(
+      INSERT INTO currency (code, minor_digits) VALUES ('EUR', 2);
+      INSERT INTO account (id, name, currency) VALUES (1, 'Cash', 'EUR');
+  )sql");
+  ASSERT_TRUE(setup.has_value()) << setup.error().message;
+
+  const core::Status migrated = ApplyMigrations(db, EmbeddedMigrationScripts());
+  ASSERT_TRUE(migrated.has_value()) << migrated.error().message;
+
+  SqliteAccountRepository accounts(&db);
+  EXPECT_FALSE(accounts.Get(core::AccountId(1))->allow_negative);
+  // 0 or 1 only.
+  EXPECT_FALSE(db.Execute("UPDATE account SET allow_negative = 2"));
+}
+
 // Migration 0003 (ADR-0015) converts the data of schema 2: a category with
 // children becomes a group, and its own operations move to "<name> (other)".
 TEST(CategoryGroupsMigrationTest, ConvertsParentsIntoGroups) {

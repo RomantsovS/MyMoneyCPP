@@ -87,6 +87,34 @@ class RepositoryContractTest : public ::testing::Test {
         .value();
   }
 
+  // The card's end-of-day balances: 1 Oct 10.00, 3 Oct 1.00 (-15.00 and
+  // +6.00 that day), 10 Oct -2.00, 12 Oct 3.00, 20 Oct -2.00.
+  Account AddCardWithUpsAndDowns() {
+    const Account card = AddAccount("Card EUR");
+    const Account cash = AddAccount("Cash EUR");
+    const Category food = AddCategory("Food", CategoryKind::kExpense);
+    const Category salary = AddCategory("Salary", CategoryKind::kIncome);
+    const auto add = [&](const Result<OperationDraft>& draft) {
+      EXPECT_TRUE(repos_.operations.Add(draft.value()).has_value());
+    };
+    add(OperationDraft::Income(Date(2026, 10, 1), card.id, salary.id, Eur(1000),
+                               ""));
+    add(OperationDraft::Expense(Date(2026, 10, 3), card.id, food.id, Eur(1500),
+                                ""));
+    add(OperationDraft::Income(Date(2026, 10, 3), card.id, salary.id, Eur(600),
+                               ""));
+    add(OperationDraft::Transfer(Date(2026, 10, 10), card.id, Eur(300), cash.id,
+                                 Eur(300), ""));
+    add(OperationDraft::Income(Date(2026, 10, 12), card.id, salary.id, Eur(500),
+                               ""));
+    add(OperationDraft::Expense(Date(2026, 10, 20), card.id, food.id, Eur(500),
+                                ""));
+    // Another account's movements do not count.
+    add(OperationDraft::Expense(Date(2026, 10, 11), cash.id, food.id, Eur(9000),
+                                ""));
+    return card;
+  }
+
   Repositories repos_;
 };
 
@@ -253,6 +281,29 @@ TYPED_TEST(RepositoryContractTest, ArchivingUnknownAccountIsNotFound) {
 
   ASSERT_FALSE(status.has_value());
   EXPECT_EQ(status.error().code, ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest, StoresWhetherAnAccountMayGoBelowZero) {
+  auto& accounts = this->repos_.accounts;
+  const Account cash = this->AddAccount("Cash");
+  const Account card =
+      accounts
+          .Add(
+              {.name = "Credit card", .currency = kEur, .allow_negative = true})
+          .value();
+
+  EXPECT_FALSE(accounts.Get(cash.id)->allow_negative);
+  EXPECT_TRUE(card.allow_negative);
+  EXPECT_EQ(accounts.Get(card.id), card);
+
+  ASSERT_TRUE(accounts.SetAllowNegative(cash.id, true));
+  EXPECT_TRUE(accounts.Get(cash.id)->allow_negative);
+  ASSERT_TRUE(accounts.SetAllowNegative(card.id, false));
+  EXPECT_FALSE(accounts.GetByName("Credit card")->allow_negative);
+
+  const Status unknown = accounts.SetAllowNegative(AccountId(999), true);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().code, ErrorCode::kNotFound);
 }
 
 TYPED_TEST(RepositoryContractTest, RenamesAccount) {
@@ -711,6 +762,53 @@ TYPED_TEST(RepositoryContractTest, SumsSignedMovementsUpToADate) {
   EXPECT_EQ(operations.SumMovements(cash.id, std::nullopt), 5000);
   EXPECT_EQ(operations.SumMovements(card.id, Date(2026, 10, 14)), 295000);
   EXPECT_EQ(operations.SumMovements(card.id, Date(2026, 9, 30)), 0);
+}
+
+TYPED_TEST(RepositoryContractTest, FindsTheLowestEndOfDayBalance) {
+  const Account card = this->AddCardWithUpsAndDowns();
+  auto& operations = this->repos_.operations;
+
+  // -2.00 on 10 Oct and again on 20 Oct: the first day is returned.
+  EXPECT_EQ(
+      operations.FindLowestBalance(card.id, Date(2026, 10, 1), std::nullopt),
+      (LowestBalance{.date = Date(2026, 10, 10), .minor_units = -200}));
+  // There is no order within a day: 3 Oct ends at 1.00, never at -5.00.
+  EXPECT_EQ(operations.FindLowestBalance(card.id, Date(2026, 10, 1),
+                                         Date(2026, 10, 10)),
+            (LowestBalance{.date = Date(2026, 10, 3), .minor_units = 100}));
+  // From a day with a higher balance; from before the first operation.
+  EXPECT_EQ(
+      operations.FindLowestBalance(card.id, Date(2026, 10, 12), std::nullopt),
+      (LowestBalance{.date = Date(2026, 10, 20), .minor_units = -200}));
+  EXPECT_EQ(operations.FindLowestBalance(card.id, Date(2026, 9, 15),
+                                         Date(2026, 10, 1)),
+            (LowestBalance{.date = Date(2026, 9, 15), .minor_units = 0}));
+}
+
+TYPED_TEST(RepositoryContractTest, LowestBalanceAlwaysCountsTheFirstDay) {
+  const Account card = this->AddCardWithUpsAndDowns();
+  auto& operations = this->repos_.operations;
+
+  // The balance at the end of `from`, even with no movement on that day.
+  EXPECT_EQ(
+      operations.FindLowestBalance(card.id, Date(2026, 10, 25), std::nullopt),
+      (LowestBalance{.date = Date(2026, 10, 25), .minor_units = -200}));
+  EXPECT_EQ(operations.FindLowestBalance(card.id, Date(2026, 10, 15),
+                                         Date(2026, 10, 16)),
+            (LowestBalance{.date = Date(2026, 10, 15), .minor_units = 300}));
+  // A later day only counts if it is lower: 12 Oct (3.00) is not.
+  EXPECT_EQ(operations.FindLowestBalance(card.id, Date(2026, 10, 10),
+                                         Date(2026, 10, 20)),
+            (LowestBalance{.date = Date(2026, 10, 10), .minor_units = -200}));
+}
+
+TYPED_TEST(RepositoryContractTest,
+           LowestBalanceOfAnAccountWithoutMovementsIsZero) {
+  const Account cash = this->AddAccount("Cash EUR");
+
+  EXPECT_EQ(this->repos_.operations.FindLowestBalance(
+                cash.id, Date(2026, 10, 1), std::nullopt),
+            (LowestBalance{.date = Date(2026, 10, 1), .minor_units = 0}));
 }
 
 // --- Exchange rates
