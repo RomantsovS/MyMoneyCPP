@@ -121,6 +121,12 @@ add `-no-snapshot-load` once), build the APK for its ABI, then
 It installs with `install -r` (data kept), prints PASS/FAIL per check, exits 1 on a failure and
 leaves screenshots in `build\android-back-test\`. Run it on both emulators after changes to
 navigation, dialogs or `Main.qml`; a single run can hide a timing bug, so repeat it.
+On emulators it also taps Save to reach the "Save anyway?" dialog (ADR-0021); that check needs
+a pre-filled account that warns below zero and an expense category, else it prints SKIP. The
+emulators' data was seeded with the CLI for this (`Card`, `Credit card`, `Cash USD`,
+`Food › Groceries`): build a database with `mymoney-cli --db`, `adb push` it to
+`/data/local/tmp`, then (app stopped) `adb shell run-as io.github.romantsovs.mymoney cp
+/data/local/tmp/<file> files/mymoney.sqlite`.
 
 **Static analysis** (Qt Creator's LLVM 22), using the compile commands of a build folder:
 

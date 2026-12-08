@@ -1,13 +1,20 @@
 <#
 .SYNOPSIS
-    Smoke test of the Android back handling (ADR-0016, ADR-0019) on a phone or
-    an emulator, driven with adb.
+    Smoke test of the Android back handling (ADR-0016, ADR-0019, ADR-0021) on a
+    phone or an emulator, driven with adb.
 
 .DESCRIPTION
     Starts MyMoney, opens a menu, a sub-page, the Journal tab, the filter dialog
     and the operation form, goes back from each one and checks where the app
     lands; at the end two backs on Accounts must close the app. Nothing is
     saved or deleted: the app's data stays as it is.
+
+    On an emulator it also asks the "Save anyway?" question (ADR-0021): a new
+    expense of 99999999 on the pre-filled account, with the first category of
+    the picker. The question comes before anything is saved. This needs an
+    account that warns below zero and an expense category; without a category
+    the check is skipped. It never runs on a phone: there the pre-filled account
+    may be allowed to go below zero, and Save would save.
 
     The checks read the app's accessibility tree (uiautomator dump): Qt Quick
     reports every control's text and its rectangle on the screen, so the test
@@ -82,7 +89,10 @@ function Get-Ui {
         if (-not $text -or $n.bounds -notmatch '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$') { continue }
         $x1 = [int]$Matches[1]; $y1 = [int]$Matches[2]; $x2 = [int]$Matches[3]; $y2 = [int]$Matches[4]
         if ($x2 - $x1 -lt 20 -or $y2 - $y1 -lt 20) { continue }
-        $nodes += [pscustomobject]@{ Text = $text; X1 = $x1; Y1 = $y1; X2 = $x2; Y2 = $y2 }
+        $nodes += [pscustomobject]@{
+            Text = $text; X1 = $x1; Y1 = $y1; X2 = $x2; Y2 = $y2
+            Class = $n.class
+        }
     }
     return $nodes
 }
@@ -177,6 +187,60 @@ function Open-Journal {
     Wait-Ui { param($ui) [bool](Find-Node $ui 'Journal' -Top) -and -not (Find-Node $ui 'Accounts' -Top) }
 }
 
+# Leaves the operation form: the first back may only close the keyboard.
+function Exit-OperationForm {
+    $left = $false
+    for ($i = 0; $i -lt 2 -and -not $left; $i++) {
+        Send-Back
+        $left = Wait-Ui { param($ui) -not (Find-Node $ui 'New operation' -Top) } 3
+    }
+    return $left
+}
+
+# On the category picker: the first category row below "+ New category". The
+# rows are ItemDelegates like "+ New category", so Qt reports them with the
+# same Android class; the group headers are Labels and have another one. (Qt
+# marks neither as clickable.)
+function Find-FirstCategory($ui) {
+    $new = Find-Node $ui '+ New category'
+    if (-not $new) { return $null }
+    $ui | Where-Object { $null -ne $_ -and $_.Class -eq $new.Class -and $_.Y1 -gt $new.Y2 } |
+        Sort-Object Y1 | Select-Object -First 1
+}
+
+# The below-zero question (ADR-0021): back closes only the dialog, the form
+# stays; nothing is saved.
+function Test-BelowZeroDialog {
+    $opened = Open-Journal
+    Invoke-TapText '+'
+    $opened = $opened -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'New operation' -Top) })
+    # The amount field has the focus and the keyboard.
+    $null = Invoke-Adb shell input text 99999999
+    Invoke-TapText 'Choose'  # the category row
+    $picker = Wait-Ui { param($ui) [bool](Find-Node $ui '+ New category') }
+    $script:category = $null
+    $null = Wait-Ui { param($ui) $script:category = Find-FirstCategory $ui; [bool]$script:category } 3
+    if (-not ($opened -and $picker -and $script:category)) {
+        Write-Host "SKIP  [$script:Mode] below-zero dialog: no expense category to choose" -ForegroundColor Yellow
+        Restart-App
+        return
+    }
+    Invoke-Tap $script:category
+    $null = Wait-Ui { param($ui) [bool](Find-Node $ui 'New operation' -Top) }
+    Invoke-TapText 'Save' -Top
+    $asked = Wait-Ui { param($ui) [bool](Find-Node $ui 'Save anyway?') }
+    Send-Back
+    $ok = $asked -and (Wait-Ui { param($ui) -not (Find-Node $ui 'Save anyway?') -and (Find-Node $ui 'New operation' -Top) }) -and (Test-Resumed)
+    Add-Result 'below-zero dialog: back closes only the dialog, the form stays' $ok
+    $ok = $ok -and (Exit-OperationForm) -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'Journal' -Top) })
+    if ($ok) {
+        Send-Back
+        $null = Wait-Ui { param($ui) Test-Accounts $ui }
+    } else {
+        Restart-App
+    }
+}
+
 function Invoke-Scenarios {
     Assert-Unlocked
     Restart-App
@@ -223,11 +287,7 @@ function Invoke-Scenarios {
     $opened = Open-Journal
     Invoke-TapText '+'
     $opened = $opened -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'New operation' -Top) })
-    $left = $false
-    for ($i = 0; $opened -and $i -lt 2 -and -not $left; $i++) {
-        Send-Back
-        $left = Wait-Ui { param($ui) -not (Find-Node $ui 'New operation' -Top) } 3
-    }
+    $left = $opened -and (Exit-OperationForm)
     $ok = $left -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'Journal' -Top) }) -and (Test-Resumed)
     Add-Result 'operation form: back returns to Journal' $ok
     if ($ok) {
@@ -236,6 +296,8 @@ function Invoke-Scenarios {
     } else {
         Restart-App
     }
+
+    if ($script:IsEmulator) { Test-BelowZeroDialog }
 
     # Accounts: one back only shows a hint.
     Send-Back
@@ -266,6 +328,8 @@ $size = @(Invoke-Adb shell wm size | Select-String '(\d+)x(\d+)')[-1].Matches[0]
 $Width = [int]$size.Groups[1].Value
 $Height = [int]$size.Groups[2].Value
 $gestures = "$(Invoke-Adb shell settings get secure navigation_mode)".Trim() -eq '2'
+# Only on an emulator Save may be tapped (see the description).
+$IsEmulator = $Device -like 'emulator-*'
 
 $modes = switch ($Back) {
     'auto' { if ($gestures) { 'key', 'gesture' } else { 'key' } }

@@ -1,6 +1,6 @@
 # MyMoney — Project Plan and System Design
 
-> **Status:** draft v0.13 · 2026-12-07
+> **Status:** draft v0.14 · 2026-12-08
 > **Type:** personal learning project
 >
 > This document is a *living plan*. Update it when a decision is made or a milestone is finished.
@@ -559,7 +559,7 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   USDT rate. The back test does not open the new pages yet; they were checked by hand.
 - **Decisions:** D21 ✔ — design in [ADR-0020](adr/0020-exchange-rates.md).
 
-### M7b — Operation form: exchange rate and balance check
+### M7b — Operation form: exchange rate and balance check — ✅ done 2026-12-08
 - **Build:** cross-currency transfers show the rate; amount out, amount in and rate are
   linked (the two last edited are kept, the third is calculated), pre-filled with the
   market rate; the rate reads in its ≥ 1 direction, with a flip button; the stored truth
@@ -570,7 +570,11 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 - **Learn:** linked form fields without update loops, decimal input, running balances in SQL
   (window functions).
 - **Done when:** a cross-currency transfer is entered from an amount and a rate in either
-  direction, and gives the same amounts as the old app.
+  direction, and gives the same amounts as the old app. ✔ Tested in core (every edit order,
+  both directions, half-away-from-zero rounding as in the old app; not compared with the old
+  app's own output) and on the emulator: 50 EUR at the ECB market rate 1.0865 gives
+  54.33 USD, and 500 EUR from *Card* (100 EUR) asks "Save anyway?". The back test checks the
+  question on both emulators (on emulators only: it taps Save).
 - **Decisions:** D29 ✔ — design in [ADR-0021](adr/0021-transfer-rate-and-balance-check.md).
 
 ### M7c — Refunds
