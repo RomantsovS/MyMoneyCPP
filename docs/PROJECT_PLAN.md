@@ -294,7 +294,7 @@ versions below are the ones there (the first PC's versions are in brackets):
 | Android NDK | **30.0.16248370** (clang 21, libc++; the NDK Qt 6.12.1 is built with) [27.2.12479018] | Android C++ compiler |
 | Android emulator | AVDs `Emulator_Pixel6` (3-button navigation; renamed from `Pixel6` 2026-10-25) and `Emulator_Pixel6_Gestures` (gestures), Pixel 6 profile, API 37 Google Play image, x86_64, host GPU, WHPX | testing on PC |
 | Git | 2.56 [2.54] · GitHub `RomantsovS/MyMoneyCPP` | version control |
-| WSL2 | *not yet set up on the second PC.* First PC: **Ubuntu 26.04.1 LTS** (distro `Ubuntu-26.04`, installed 2026-10-16, replaces 24.04), systemd, WSLg; Git 2.53, GCC **15.2**, CMake **4.2.3**, Ninja 1.13.2 (installed; M2 builds and tests pass there) | Linux builds |
+| WSL2 | **Ubuntu 26.04.1 LTS** (distro `Ubuntu-26.04`), systemd, WSLg; Git 2.53, GCC **15.2**, CMake **4.2.3**, Ninja 1.13.2. First PC: installed 2026-10-16 (replaces 24.04). Second PC: WSL 3.0.5, installed 2026-12-08, default user root; `linux-noui-debug` builds and all 316 tests pass (M7b) | Linux builds |
 
 To set up later:
 
