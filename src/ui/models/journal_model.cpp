@@ -417,6 +417,8 @@ std::vector<JournalModel::Row> JournalModel::MakeRows(
         .amount_text = std::move(texts.amount),
         .kind = KindText(draft.type()),
         .comment = QString::fromStdString(draft.comment()),
+        .refund_note = {},
+        .over_refunded = false,
     };
     if (const auto total = refunded.find(operation.id);
         total != refunded.end()) {

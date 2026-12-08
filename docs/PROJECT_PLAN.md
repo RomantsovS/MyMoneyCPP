@@ -1,6 +1,6 @@
 # MyMoney — Project Plan and System Design
 
-> **Status:** draft v0.15 · 2026-12-08
+> **Status:** draft v0.16 · 2026-12-08
 > **Type:** personal learning project
 >
 > This document is a *living plan*. Update it when a decision is made or a milestone is finished.
@@ -577,7 +577,7 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   question on both emulators (on emulators only: it taps Save).
 - **Decisions:** D29 ✔ — design in [ADR-0021](adr/0021-transfer-rate-and-balance-check.md).
 
-### M7c — Refunds
+### M7c — Refunds — ✅ done 2026-12-08
 - **Build:** a new operation type `refund`: one positive movement on one of your accounts
   with an **expense** category, so it reduces that expense. Optionally linked to the
   original expense (`refund_of`): same currency, the original's category (it follows the
@@ -591,6 +591,12 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   rebuilding an SQLite table in a migration.
 - **Done when:** a returned ticket gives the correct balance on every day and the correct
   expense per category (the journal's category filter; the report itself is M7f).
+  ✔ On the emulator: an 80.00 EUR *Train ticket* (2 Dec) on *Card* (100.00 on 1 Dec), refunded
+  with the Refund button (pre-filled 80.00, changed to 50.00, then 40.00 more after "Save
+  anyway?"): *Card* is 100.00 / 20.00 / 20.00 / 110.00 at the end of 1, 2, 7 and 8 Dec; the
+  journal shows "Refunded 90.00 of 80.00" in orange, and its *Travel* filter shows the ticket
+  with both refunds. The back test passes on both emulators. The CLI got operation ids
+  (`#id`) and `refund [--of ID]`.
 - **Decisions:** D30 ✔ — design in [ADR-0022](adr/0022-refunds.md).
 
 ### M7d — People, debts and joint expenses

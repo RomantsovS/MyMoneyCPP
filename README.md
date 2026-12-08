@@ -8,13 +8,15 @@ This is a personal learning project. Design comes first — see
 [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) and the decision records in
 [`docs/adr/`](docs/adr/).
 
-**Status:** M7b (transfer rate, balance check) done — on Android and the desktop the Qt app
-shows accounts with balances and their total in a chosen currency, manages accounts, groups,
-categories and currencies, downloads exchange rates (ECB, CBR) or takes them by hand, enters
-expenses, income and transfers (between currencies from an amount and a rate, pre-filled
-with the market rate), asks before an account goes below zero, and browses, filters, edits
-and deletes operations in the journal. 389 unit tests (316 without Qt), plus an adb smoke
-test of the Android back navigation (`tools/android-back-test.ps1`). Next: refunds (M7c).
+**Status:** M7c (refunds) done — on Android and the desktop the Qt app shows accounts with
+balances and their total in a chosen currency, manages accounts, groups, categories and
+currencies, downloads exchange rates (ECB, CBR) or takes them by hand, enters expenses,
+income, transfers (between currencies from an amount and a rate, pre-filled with the market
+rate) and refunds (of a stored expense, or without a link), asks before an account goes
+below zero or an expense's refunds exceed it, and browses, filters, edits and deletes
+operations in the journal. 433 unit tests (350 without Qt), plus an adb smoke test of the
+Android back navigation (`tools/android-back-test.ps1`). Next: people, debts and joint
+expenses (M7d).
 
 ## Project layout
 
