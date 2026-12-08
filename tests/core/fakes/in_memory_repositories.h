@@ -324,7 +324,9 @@ class InMemoryOperationRepository final : public OperationRepository {
       : categories_(categories) {}
 
   Result<Operation> Add(const OperationDraft& draft) override {
-    if (Status status = CheckNoGroups(draft); !status) {
+    if (Status status = CheckNoGroups(draft).and_then(
+            [&] { return CheckRefundOfExists(draft); });
+        !status) {
       return std::unexpected(std::move(status).error());
     }
     Operation stored{.id = OperationId(next_id_++), .draft = draft};
@@ -340,10 +342,15 @@ class InMemoryOperationRepository final : public OperationRepository {
                        std::format("no operation with id {}", id.value()));
     }
     // All or nothing, like the transaction in SQLite: the old one stays.
-    if (Status status = CheckNoGroups(draft); !status) {
+    if (Status status = CheckNoGroups(draft).and_then(
+            [&] { return CheckRefundOfExists(draft); });
+        !status) {
       return std::unexpected(std::move(status).error());
     }
     it->draft = draft;
+    if (draft.type() == OperationType::kExpense) {
+      FollowCategory(id, *draft.movements().front().category_id);
+    }
     return *it;
   }
 
@@ -352,6 +359,12 @@ class InMemoryOperationRepository final : public OperationRepository {
     if (it == operations_.end()) {
       return MakeError(ErrorCode::kNotFound,
                        std::format("no operation with id {}", id.value()));
+    }
+    // Like the foreign key refund_of (migration 0006).
+    if (std::ranges::any_of(operations_, [&](const Operation& operation) {
+          return operation.draft.refund_of() == id;
+        })) {
+      return MakeError(ErrorCode::kStorage, "FOREIGN KEY constraint failed");
     }
     operations_.erase(it);
     return {};
@@ -390,6 +403,9 @@ class InMemoryOperationRepository final : public OperationRepository {
           AsciiLower(draft.comment())
                   .find(AsciiLower(*filter.comment_contains)) ==
               std::string::npos) {
+        continue;
+      }
+      if (filter.refund_of && draft.refund_of() != filter.refund_of) {
         continue;
       }
       result.push_back(operation);
@@ -503,6 +519,32 @@ class InMemoryOperationRepository final : public OperationRepository {
       }
     }
     return {};
+  }
+
+  // Like the foreign key refund_of (migration 0006).
+  Status CheckRefundOfExists(const OperationDraft& draft) {
+    const std::optional<OperationId> original = draft.refund_of();
+    if (original.has_value() &&
+        std::ranges::find(operations_, *original, &Operation::id) ==
+            operations_.end()) {
+      return MakeError(ErrorCode::kStorage, "FOREIGN KEY constraint failed");
+    }
+    return {};
+  }
+
+  // The refunds of expense `id` get its category (ADR-0022).
+  void FollowCategory(OperationId id, CategoryId category_id) {
+    for (Operation& operation : operations_) {
+      const OperationDraft& refund = operation.draft;
+      if (refund.refund_of() != id) {
+        continue;
+      }
+      const Movement& back = refund.movements().front();
+      operation.draft =
+          OperationDraft::Refund(refund.date(), back.account_id, category_id,
+                                 back.amount, refund.comment(), id)
+              .value();
+    }
   }
 
   // The movement's category is `wanted`, or `wanted` is its group.

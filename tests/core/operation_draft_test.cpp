@@ -64,6 +64,30 @@ TEST(OperationDraftTest, TransferIsTwoMovementsWithoutCategory) {
                                 }));
 }
 
+TEST(OperationDraftTest, RefundIsOnePositiveMovementWithItsLink) {
+  const Result<OperationDraft> draft =
+      OperationDraft::Refund(Date(2026, 11, 8), kCard, kFood, Eur(9000),
+                             "ticket returned", OperationId(7));
+
+  ASSERT_TRUE(draft.has_value()) << draft.error().message;
+  EXPECT_EQ(draft->type(), OperationType::kRefund);
+  EXPECT_EQ(draft->refund_of(), OperationId(7));
+  EXPECT_EQ(draft->movements(), (std::vector<Movement>{{.account_id = kCard,
+                                                        .category_id = kFood,
+                                                        .amount = Eur(9000)}}));
+}
+
+TEST(OperationDraftTest, OnlyARefundHasALink) {
+  EXPECT_EQ(OperationDraft::Refund(Date(2026, 11, 8), kCard, kFood, Eur(100),
+                                   "cashback", std::nullopt)
+                ->refund_of(),
+            std::nullopt);
+  EXPECT_EQ(
+      OperationDraft::Expense(Date(2026, 11, 8), kCard, kFood, Eur(100), "")
+          ->refund_of(),
+      std::nullopt);
+}
+
 TEST(OperationDraftTest, TransferBetweenCurrenciesHasIndependentAmounts) {
   // 100.00 EUR bought 108.50 USD - the rate of this particular exchange.
   const Result<OperationDraft> draft = OperationDraft::Transfer(
@@ -93,6 +117,16 @@ TEST(OperationDraftTest, RejectsZeroAndNegativeAmounts) {
     EXPECT_EQ(expense.error().code, ErrorCode::kInvalidArgument);
     ASSERT_FALSE(transfer.has_value());
     EXPECT_EQ(transfer.error().code, ErrorCode::kInvalidArgument);
+  }
+}
+
+TEST(OperationDraftTest, RefundRejectsZeroAndNegativeAmounts) {
+  for (const Money amount : {Eur(0), Eur(-100)}) {
+    const auto refund = OperationDraft::Refund(Date(2026, 10, 18), kCash, kFood,
+                                               amount, "", std::nullopt);
+
+    ASSERT_FALSE(refund.has_value());
+    EXPECT_EQ(refund.error().code, ErrorCode::kInvalidArgument);
   }
 }
 

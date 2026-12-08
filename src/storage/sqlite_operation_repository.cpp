@@ -30,6 +30,7 @@ struct StoredOperation {
   std::chrono::year_month_day date;
   core::OperationType type;
   std::string comment;
+  std::optional<core::OperationId> refund_of;
   std::vector<core::Movement> movements;
 };
 
@@ -68,6 +69,10 @@ core::Result<core::Movement> ReadMovement(const sqlite::Statement& row) {
 core::Result<core::OperationDraft> Rebuild(core::OperationId id,
                                            StoredOperation stored) {
   const std::vector<core::Movement>& movements = stored.movements;
+  if (stored.refund_of.has_value() &&
+      stored.type != core::OperationType::kRefund) {
+    return Corrupt(id, "only a refund can belong to an expense");
+  }
   switch (stored.type) {
     case core::OperationType::kExpense:
     case core::OperationType::kIncome: {
@@ -97,6 +102,15 @@ core::Result<core::OperationDraft> Rebuild(core::OperationId id,
       return core::OperationDraft::Transfer(
           stored.date, out.account_id, -out.amount, in.account_id, in.amount,
           std::move(stored.comment));
+    }
+    case core::OperationType::kRefund: {
+      if (movements.size() != 1 || !movements.front().category_id) {
+        return Corrupt(id, "expected one movement with a category");
+      }
+      const core::Movement& movement = movements.front();
+      return core::OperationDraft::Refund(
+          stored.date, movement.account_id, *movement.category_id,
+          movement.amount, std::move(stored.comment), stored.refund_of);
     }
   }
   return Corrupt(id, "unknown operation type");
@@ -136,6 +150,11 @@ std::string ContainsPattern(std::string_view text) {
   return pattern;
 }
 
+std::optional<std::int64_t> RefundOfValue(const core::OperationDraft& draft) {
+  return draft.refund_of().transform(
+      [](core::OperationId id) { return id.value(); });
+}
+
 }  // namespace
 
 SqliteOperationRepository::SqliteOperationRepository(sqlite::Database* db)
@@ -151,10 +170,11 @@ core::Result<core::Operation> SqliteOperationRepository::Add(
   if (!transaction) {
     return std::unexpected(std::move(transaction).error());
   }
-  if (core::Status status = db_->Run(
-          "INSERT INTO operation (date, type, comment) VALUES (?1, ?2, ?3)",
-          DateToText(draft.date()), OperationTypeToText(draft.type()),
-          draft.comment());
+  if (core::Status status =
+          db_->Run("INSERT INTO operation (date, type, comment, refund_of) "
+                   "VALUES (?1, ?2, ?3, ?4)",
+                   DateToText(draft.date()), OperationTypeToText(draft.type()),
+                   draft.comment(), RefundOfValue(draft));
       !status) {
     return std::unexpected(std::move(status).error());
   }
@@ -176,10 +196,11 @@ core::Result<core::Operation> SqliteOperationRepository::Replace(
     return std::unexpected(std::move(transaction).error());
   }
   if (core::Status status =
-          db_->Run("UPDATE operation SET date = ?2, type = ?3, comment = ?4 "
-                   "WHERE id = ?1",
+          db_->Run("UPDATE operation SET date = ?2, type = ?3, comment = ?4, "
+                   "refund_of = ?5 WHERE id = ?1",
                    id.value(), DateToText(draft.date()),
-                   OperationTypeToText(draft.type()), draft.comment());
+                   OperationTypeToText(draft.type()), draft.comment(),
+                   RefundOfValue(draft));
       !status) {
     return std::unexpected(std::move(status).error());
   }
@@ -192,6 +213,19 @@ core::Result<core::Operation> SqliteOperationRepository::Replace(
               .and_then([&] { return InsertMovements(*db_, id, draft); });
       !status) {
     return std::unexpected(std::move(status).error());
+  }
+  // The refunds of an expense follow its category (ADR-0022).
+  if (draft.type() == core::OperationType::kExpense) {
+    const std::optional<core::CategoryId> category =
+        draft.movements().front().category_id;
+    if (core::Status status = db_->Run(
+            "UPDATE movement SET category_id = ?2 WHERE operation_id IN "
+            "(SELECT id FROM operation WHERE refund_of = ?1)",
+            id.value(),
+            category.transform([](core::CategoryId c) { return c.value(); }));
+        !status) {
+      return std::unexpected(std::move(status).error());
+    }
   }
   return transaction->Commit().transform(
       [&] { return core::Operation{.id = id, .draft = draft}; });
@@ -213,7 +247,8 @@ core::Status SqliteOperationRepository::Delete(core::OperationId id) {
 core::Result<core::Operation> SqliteOperationRepository::Get(
     core::OperationId id) {
   core::Result<sqlite::Statement> select_operation = db_->Prepare(
-      "SELECT date, type, comment FROM operation WHERE id = ?1", id.value());
+      "SELECT date, type, comment, refund_of FROM operation WHERE id = ?1",
+      id.value());
   if (!select_operation) {
     return std::unexpected(std::move(select_operation).error());
   }
@@ -232,10 +267,15 @@ core::Result<core::Operation> SqliteOperationRepository::Get(
   if (!date || !type) {
     return Corrupt(id, !date ? date.error().message : type.error().message);
   }
-  StoredOperation stored{.date = *date,
-                         .type = *type,
-                         .comment = select_operation->Column<std::string>(2),
-                         .movements = {}};
+  StoredOperation stored{
+      .date = *date,
+      .type = *type,
+      .comment = select_operation->Column<std::string>(2),
+      .refund_of =
+          select_operation->Column<std::optional<std::int64_t>>(3).transform(
+              [](std::int64_t value) { return core::OperationId(value); }),
+      .movements = {},
+  };
 
   // The currency is not stored with a movement: it is the account's currency.
   const core::Status movements_read =
@@ -287,6 +327,7 @@ core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
                       "WHERE m.operation_id = o.id "
                       "AND (c.id = ?4 OR c.parent_id = ?4))) "
                       "AND (?5 IS NULL OR o.comment LIKE ?5 ESCAPE '\\') "
+                      "AND (?7 IS NULL OR o.refund_of = ?7) "
                       "ORDER BY o.date {0}, o.id {0} LIMIT ?6",
                       direction),
           [](const sqlite::Statement& row) -> core::Result<core::OperationId> {
@@ -299,7 +340,9 @@ core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
               [](core::CategoryId id) { return id.value(); }),
           filter.comment_contains.transform(
               [](const std::string& text) { return ContainsPattern(text); }),
-          filter.limit.value_or(-1));
+          filter.limit.value_or(-1),
+          filter.refund_of.transform(
+              [](core::OperationId id) { return id.value(); }));
   if (!ids) {
     return std::unexpected(ids.error());
   }

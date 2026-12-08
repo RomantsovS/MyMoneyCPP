@@ -266,5 +266,44 @@ TEST(CategoryGroupsMigrationTest, ConvertsParentsIntoGroups) {
             -100 - 1250 - 50000 - 300);
 }
 
+// Migration 0006 (ADR-0022) rebuilds the operation table: every operation
+// keeps its id, data and movements, and movements still follow their
+// operation when it is deleted.
+TEST(RefundsMigrationTest, KeepsOperationsAndTheirMovements) {
+  sqlite::Database db = sqlite::Database::Open(":memory:").value();
+  ASSERT_TRUE(ApplyMigrations(db, EmbeddedMigrationScripts().first(5)));
+  const core::Status setup = db.Execute(R"sql(
+      INSERT INTO currency (code, minor_digits) VALUES ('EUR', 2);
+      INSERT INTO account (id, name, currency) VALUES (1, 'Cash', 'EUR'),
+                                                      (2, 'Card', 'EUR');
+      INSERT INTO category (id, name, kind) VALUES (1, 'Food', 'expense');
+      INSERT INTO operation (id, date, type, comment) VALUES
+        (1, '2026-10-18', 'expense', 'lunch'),
+        (5, '2026-10-19', 'transfer', '');
+      INSERT INTO movement (operation_id, account_id, category_id, amount_minor)
+      VALUES (1, 1, 1, -1250), (5, 2, NULL, -300), (5, 1, NULL, 300);
+  )sql");
+  ASSERT_TRUE(setup.has_value()) << setup.error().message;
+
+  const core::Status migrated = ApplyMigrations(db, EmbeddedMigrationScripts());
+  ASSERT_TRUE(migrated.has_value()) << migrated.error().message;
+
+  SqliteOperationRepository operations(&db);
+  const core::Result<core::Operation> lunch =
+      operations.Get(core::OperationId(1));
+  ASSERT_TRUE(lunch.has_value()) << lunch.error().message;
+  EXPECT_EQ(lunch->draft.comment(), "lunch");
+  EXPECT_EQ(lunch->draft.refund_of(), std::nullopt);
+  ASSERT_TRUE(operations.Get(core::OperationId(5)).has_value());
+  EXPECT_EQ(operations.SumMovements(core::AccountId(1), std::nullopt),
+            -1250 + 300);
+
+  // Only a refund can belong to an expense.
+  EXPECT_FALSE(db.Execute("UPDATE operation SET refund_of = 1 WHERE id = 5"));
+  // ON DELETE CASCADE of movement.operation_id points to the new table.
+  ASSERT_TRUE(operations.Delete(core::OperationId(5)));
+  EXPECT_EQ(operations.SumMovements(core::AccountId(2), std::nullopt), 0);
+}
+
 }  // namespace
 }  // namespace mymoney::storage

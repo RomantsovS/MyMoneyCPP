@@ -61,6 +61,8 @@ std::string_view TypeText(core::OperationType type) {
       return "income";
     case core::OperationType::kTransfer:
       return "transfer";
+    case core::OperationType::kRefund:
+      return "refund";
   }
   return "?";
 }

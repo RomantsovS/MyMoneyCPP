@@ -66,6 +66,8 @@ QString TypeTitle(core::OperationType type) {
       return OperationEditor::tr("Income");
     case core::OperationType::kTransfer:
       return OperationEditor::tr("Transfer");
+    case core::OperationType::kRefund:
+      return OperationEditor::tr("Refund");
   }
   return {};
 }
@@ -122,6 +124,8 @@ QString OperationEditor::type() const {
       return QStringLiteral("income");
     case core::OperationType::kTransfer:
       return QStringLiteral("transfer");
+    case core::OperationType::kRefund:
+      return QStringLiteral("refund");
   }
   return {};
 }

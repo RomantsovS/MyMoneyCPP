@@ -460,6 +460,13 @@ TYPED_TEST(RepositoryContractTest, StoresAndLoadsEveryOperationType) {
       OperationDraft::Transfer(Date(2026, 10, 3), cash.id, Eur(10000),
                                dollars.id, Usd(10850), "exchange")
           .value(),
+      // Refunds of the first operation, and without a link.
+      OperationDraft::Refund(Date(2026, 10, 20), cash.id, food.id, Eur(250),
+                             "returned", OperationId(1))
+          .value(),
+      OperationDraft::Refund(Date(2026, 10, 21), cash.id, food.id, Eur(100),
+                             "cashback", std::nullopt)
+          .value(),
   };
 
   for (const OperationDraft& draft : drafts) {
@@ -468,6 +475,111 @@ TYPED_TEST(RepositoryContractTest, StoresAndLoadsEveryOperationType) {
     EXPECT_EQ(stored->draft, draft);
     EXPECT_EQ(this->repos_.operations.Get(stored->id), stored);
   }
+  EXPECT_EQ(this->repos_.operations.SumMovements(cash.id, std::nullopt),
+            -1250 + 300000 - 10000 + 250 + 100);
+}
+
+// --- Refunds (ADR-0022)
+
+TYPED_TEST(RepositoryContractTest, StorageRejectsARefundOfAMissingOperation) {
+  const Account cash = this->AddAccount("Cash EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+
+  const Result<Operation> refund = this->repos_.operations.Add(
+      OperationDraft::Refund(Date(2026, 10, 20), cash.id, food.id, Eur(250), "",
+                             OperationId(999))
+          .value());
+
+  ASSERT_FALSE(refund.has_value());
+  EXPECT_EQ(refund.error().code, ErrorCode::kStorage);
+  EXPECT_EQ(this->repos_.operations.List({})->size(), 0U);
+}
+
+TYPED_TEST(RepositoryContractTest, ListsTheRefundsOfAnExpense) {
+  const Account cash = this->AddAccount("Cash EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  auto& operations = this->repos_.operations;
+  const auto add = [&](const Result<OperationDraft>& draft) {
+    return operations.Add(draft.value()).value();
+  };
+  const Operation ticket = add(OperationDraft::Expense(
+      Date(2026, 10, 1), cash.id, food.id, Eur(10000), "ticket"));
+  const Operation other = add(OperationDraft::Expense(
+      Date(2026, 10, 2), cash.id, food.id, Eur(500), ""));
+  const Operation second = add(OperationDraft::Refund(
+      Date(2026, 10, 9), cash.id, food.id, Eur(4000), "", ticket.id));
+  add(OperationDraft::Refund(Date(2026, 10, 5), cash.id, food.id, Eur(100), "",
+                             other.id));
+  add(OperationDraft::Refund(Date(2026, 10, 6), cash.id, food.id, Eur(100), "",
+                             std::nullopt));
+  const Operation first = add(OperationDraft::Refund(
+      Date(2026, 10, 8), cash.id, food.id, Eur(5000), "", ticket.id));
+
+  EXPECT_EQ(operations.List({.refund_of = ticket.id}),
+            (std::vector<Operation>{first, second}));
+}
+
+TYPED_TEST(RepositoryContractTest, StorageRefusesDeletingAnExpenseWithRefunds) {
+  const Account cash = this->AddAccount("Cash EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  auto& operations = this->repos_.operations;
+  const Operation ticket =
+      operations
+          .Add(OperationDraft::Expense(Date(2026, 10, 1), cash.id, food.id,
+                                       Eur(10000), "")
+                   .value())
+          .value();
+  const Operation refund =
+      operations
+          .Add(OperationDraft::Refund(Date(2026, 10, 8), cash.id, food.id,
+                                      Eur(5000), "", ticket.id)
+                   .value())
+          .value();
+
+  const Status refused = operations.Delete(ticket.id);
+
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, ErrorCode::kStorage);
+  EXPECT_EQ(operations.Get(ticket.id), ticket);
+  // Without its refunds it can go.
+  ASSERT_TRUE(operations.Delete(refund.id));
+  EXPECT_TRUE(operations.Delete(ticket.id));
+}
+
+TYPED_TEST(RepositoryContractTest, RefundsFollowTheCategoryOfTheirExpense) {
+  const Account cash = this->AddAccount("Cash EUR");
+  const Account card = this->AddAccount("Card EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Category travel = this->AddCategory("Travel", CategoryKind::kExpense);
+  auto& operations = this->repos_.operations;
+  const Operation ticket =
+      operations
+          .Add(OperationDraft::Expense(Date(2026, 10, 1), cash.id, food.id,
+                                       Eur(10000), "ticket")
+                   .value())
+          .value();
+  const OperationDraft refund =
+      OperationDraft::Refund(Date(2026, 10, 8), card.id, food.id, Eur(5000),
+                             "half", ticket.id)
+          .value();
+  const Operation linked = operations.Add(refund).value();
+  const Operation unlinked =
+      operations
+          .Add(OperationDraft::Refund(Date(2026, 10, 8), card.id, food.id,
+                                      Eur(100), "", std::nullopt)
+                   .value())
+          .value();
+
+  ASSERT_TRUE(operations.Replace(
+      ticket.id, OperationDraft::Expense(Date(2026, 10, 1), cash.id, travel.id,
+                                         Eur(10000), "ticket")
+                     .value()));
+
+  EXPECT_EQ(operations.Get(linked.id)->draft,
+            OperationDraft::Refund(Date(2026, 10, 8), card.id, travel.id,
+                                   Eur(5000), "half", ticket.id)
+                .value());
+  EXPECT_EQ(operations.Get(unlinked.id), unlinked);
 }
 
 TYPED_TEST(RepositoryContractTest, UnknownOperationIsNotFound) {

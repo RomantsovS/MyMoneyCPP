@@ -20,17 +20,23 @@ class OperationService {
 
   // For every movement: the account exists, is not archived and has the
   // movement's currency; the category exists, is not a group (ADR-0015) and
-  // matches the operation type (expense or income). Nothing is stored if any
-  // check fails.
+  // matches the operation type (income, or expense for an expense or a
+  // refund). A linked refund (ADR-0022): its original exists and is an
+  // expense, and the refund has its currency and category and is dated on or
+  // after it. Nothing is stored if any check fails.
   [[nodiscard]] Result<Operation> Post(const OperationDraft& draft);
 
   // Makes operation `id` the given draft (ADR-0019). The new draft follows
   // the rules of Post(); in addition every account of the operation as it is
-  // stored must be active - an archived account freezes its history.
+  // stored must be active - an archived account freezes its history. An
+  // expense that has refunds stays an expense in their currency, dated on or
+  // before the earliest of them; its refunds follow its category, unless one
+  // is on an archived account (ADR-0022).
   [[nodiscard]] Result<Operation> Update(OperationId id,
                                          const OperationDraft& draft);
 
-  // Removes the operation; all of its accounts must be active (ADR-0019).
+  // Removes the operation; all of its accounts must be active (ADR-0019),
+  // and an expense must have no refunds (ADR-0022).
   [[nodiscard]] Status Delete(OperationId id);
 
  private:
@@ -38,6 +44,13 @@ class OperationService {
                                      OperationType type);
   // kRuleViolation if one of the operation's accounts is archived.
   [[nodiscard]] Status CheckAccountsActive(const OperationDraft& stored);
+  // The rules of a refund for its original expense, if it has one.
+  [[nodiscard]] Status CheckRefundLink(const OperationDraft& draft);
+  // The rules for changing expense `id` to `draft` while it has refunds.
+  [[nodiscard]] Status CheckRefundedExpense(OperationId id,
+                                            const OperationDraft& draft);
+  // kRuleViolation if operation `id` has refunds.
+  [[nodiscard]] Status CheckNoRefunds(OperationId id);
 
   AccountRepository* accounts_;
   CategoryRepository* categories_;

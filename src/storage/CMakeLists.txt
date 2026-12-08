@@ -10,6 +10,7 @@ set(mymoney_migration_scripts
   migrations/0003_category_groups.sql
   migrations/0004_exchange_rates.sql
   migrations/0005_allow_negative.sql
+  migrations/0006_refunds.sql
 )
 mymoney_embed_migrations(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/migration_scripts.cpp"

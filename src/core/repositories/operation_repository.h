@@ -32,6 +32,8 @@ struct OperationFilter {
   // Whose comment contains this text. Like SQLite's LIKE: case is ignored
   // for Latin letters only; every character matches itself.
   std::optional<std::string> comment_contains = std::nullopt;
+  // The refunds of this expense (ADR-0022).
+  std::optional<OperationId> refund_of = std::nullopt;
   OperationOrder order = OperationOrder::kOldestFirst;
   std::optional<int> limit = std::nullopt;  // at most this many, in `order`
 };
@@ -52,7 +54,8 @@ class OperationRepository {
   virtual ~OperationRepository() = default;
 
   // Stores the operation together with all its movements - all or nothing -
-  // and returns it with its new id.
+  // and returns it with its new id. Like the database's foreign key, a
+  // refund's `refund_of` must be a stored operation (kStorage otherwise).
   [[nodiscard]] virtual Result<Operation> Add(const OperationDraft& draft) = 0;
   // kNotFound if there is no operation with this id.
   [[nodiscard]] virtual Result<Operation> Get(OperationId id) = 0;
@@ -61,12 +64,16 @@ class OperationRepository {
   [[nodiscard]] virtual Result<std::vector<Operation>> List(
       const OperationFilter& filter) = 0;
 
-  // Makes operation `id` the given draft - its date, type, comment and all
-  // movements - in one transaction: all or nothing (ADR-0019). Returns it
-  // with the same id; kNotFound if there is no operation with this id.
+  // Makes operation `id` the given draft - its date, type, comment, link and
+  // all movements - in one transaction: all or nothing (ADR-0019). If the
+  // draft is an expense, its refunds get its category in the same
+  // transaction (ADR-0022). Returns it with the same id; kNotFound if there is
+  // no operation with this id.
   [[nodiscard]] virtual Result<Operation> Replace(
       OperationId id, const OperationDraft& draft) = 0;
   // Removes the operation with its movements; kNotFound if there is none.
+  // An expense that has refunds is refused, like by the database's foreign
+  // key (kStorage).
   [[nodiscard]] virtual Status Delete(OperationId id) = 0;
 
   // The most recently entered operation of this type - the highest id, not

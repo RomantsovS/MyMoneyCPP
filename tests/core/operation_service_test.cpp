@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -11,6 +12,7 @@
 #include "core/account.h"
 #include "core/category.h"
 #include "core/error.h"
+#include "core/money.h"
 #include "core/operation.h"
 #include "core/repositories/operation_repository.h"
 #include "core/services_test_base.h"
@@ -253,6 +255,226 @@ class MockOperationRepository : public OperationRepository {
                std::optional<std::chrono::year_month_day> before),
               (override));
 };
+
+// --- Refunds (ADR-0022)
+
+class RefundTest : public OperationServiceTest {
+ protected:
+  Category travel_ = AddCategory("Travel", CategoryKind::kExpense);
+  // 100.00 EUR from Cash on 1 Nov.
+  Operation ticket_ = Post(OperationDraft::Expense(
+      Date(2026, 11, 1), cash_.id, food_.id, Eur(10000), "ticket"));
+
+  Operation Post(const Result<OperationDraft>& draft) {
+    return operation_service_.Post(draft.value()).value();
+  }
+
+  // A refund of the ticket, with everything but `change` as it should be.
+  struct Refund {
+    std::chrono::year_month_day date = Date(2026, 11, 8);
+    AccountId account_id;
+    CategoryId category_id;
+    Money amount = Eur(4000);
+    std::optional<OperationId> refund_of;
+  };
+  [[nodiscard]] Refund GoodRefund() const {
+    return {
+        .account_id = card_.id,
+        .category_id = food_.id,
+        .refund_of = ticket_.id,
+    };
+  }
+  static OperationDraft Draft(const Refund& refund) {
+    return OperationDraft::Refund(refund.date, refund.account_id,
+                                  refund.category_id, refund.amount, "",
+                                  refund.refund_of)
+        .value();
+  }
+
+  // The ticket as an expense with these parts changed.
+  [[nodiscard]] static OperationDraft Ticket(std::chrono::year_month_day date,
+                                             AccountId account_id,
+                                             CategoryId category_id,
+                                             Money amount) {
+    return OperationDraft::Expense(date, account_id, category_id, amount,
+                                   "ticket")
+        .value();
+  }
+
+  // The error code of a refused operation; nullopt if it was stored.
+  static std::optional<ErrorCode> CodeOf(const Result<Operation>& result) {
+    if (result.has_value()) {
+      return std::nullopt;
+    }
+    return result.error().code;
+  }
+};
+
+TEST_F(RefundTest, PostsARefundOfAnExpenseToAnyAccountInItsCurrency) {
+  const OperationDraft draft = Draft(GoodRefund());
+
+  const Result<Operation> refund = operation_service_.Post(draft);
+
+  ASSERT_TRUE(refund.has_value()) << refund.error().message;
+  EXPECT_EQ(operations_.Get(refund->id)->draft, draft);
+  EXPECT_EQ(operations_.SumMovements(card_.id, std::nullopt), 4000);
+}
+
+TEST_F(RefundTest, PostsARefundWithoutALink) {
+  Refund cashback = GoodRefund();
+  cashback.refund_of = std::nullopt;
+  cashback.category_id = travel_.id;
+  cashback.date = Date(2020, 1, 1);
+
+  EXPECT_TRUE(operation_service_.Post(Draft(cashback)).has_value());
+}
+
+TEST_F(RefundTest, RefundsOnTheSameDayAndPartialRefundsAreAllowed) {
+  Refund same_day = GoodRefund();
+  same_day.date = ticket_.draft.date();
+
+  ASSERT_TRUE(operation_service_.Post(Draft(same_day)).has_value());
+  EXPECT_TRUE(operation_service_.Post(Draft(GoodRefund())).has_value());
+}
+
+TEST_F(RefundTest, RefusesRefundsThatBreakTheLinkRules) {
+  const Operation salary = Post(OperationDraft::Income(
+      Date(2026, 11, 1), cash_.id, salary_.id, Eur(10000), ""));
+  const Operation refund = Post(Draft(GoodRefund()));
+  struct Case {
+    const char* what;
+    Refund refund;
+    ErrorCode code;
+  };
+  const auto with = [&](auto change) {
+    Refund changed = GoodRefund();
+    change(changed);
+    return changed;
+  };
+  const std::vector<Case> cases{
+      {
+          .what = "income category",
+          .refund = with([&](Refund& r) {
+            r.refund_of = std::nullopt;
+            r.category_id = salary_.id;
+          }),
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "unknown original",
+          .refund = with([](Refund& r) { r.refund_of = OperationId(999); }),
+          .code = ErrorCode::kNotFound,
+      },
+      {
+          .what = "original is an income",
+          .refund = with([&](Refund& r) { r.refund_of = salary.id; }),
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "original is a refund",
+          .refund = with([&](Refund& r) { r.refund_of = refund.id; }),
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "another currency",
+          .refund = with([&](Refund& r) {
+            r.account_id = dollars_.id;
+            r.amount = Usd(4000);
+          }),
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "another category",
+          .refund = with([&](Refund& r) { r.category_id = travel_.id; }),
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "dated before the expense",
+          .refund = with([](Refund& r) { r.date = Date(2026, 10, 31); }),
+          .code = ErrorCode::kRuleViolation,
+      },
+  };
+
+  for (const Case& c : cases) {
+    EXPECT_EQ(CodeOf(operation_service_.Post(Draft(c.refund))), c.code)
+        << c.what;
+    // Update follows the same rules.
+    EXPECT_EQ(CodeOf(operation_service_.Update(refund.id, Draft(c.refund))),
+              c.code)
+        << c.what;
+  }
+  EXPECT_EQ(operations_.size(), 3U);
+}
+
+TEST_F(RefundTest, AnExpenseWithRefundsCannotBeDeleted) {
+  const Operation refund = Post(Draft(GoodRefund()));
+
+  const Status refused = operation_service_.Delete(ticket_.id);
+
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, ErrorCode::kRuleViolation);
+  EXPECT_EQ(refused.error().message,
+            "this expense has refunds; delete them first");
+  ASSERT_TRUE(operation_service_.Delete(refund.id));
+  EXPECT_TRUE(operation_service_.Delete(ticket_.id));
+}
+
+TEST_F(RefundTest, AnExpenseWithRefundsKeepsItsTypeCurrencyAndEarlyDate) {
+  Post(Draft(GoodRefund()));  // 8 Nov
+  const std::vector<std::pair<const char*, OperationDraft>> cases{
+      {
+          "income",
+          OperationDraft::Income(Date(2026, 11, 1), cash_.id, salary_.id,
+                                 Eur(10000), "")
+              .value(),
+      },
+      {
+          "another currency",
+          Ticket(Date(2026, 11, 1), dollars_.id, food_.id, Usd(10000)),
+      },
+      {
+          "after its refund",
+          Ticket(Date(2026, 11, 9), cash_.id, food_.id, Eur(10000)),
+      },
+  };
+
+  for (const auto& [what, draft] : cases) {
+    const Result<Operation> updated =
+        operation_service_.Update(ticket_.id, draft);
+    ASSERT_FALSE(updated.has_value()) << what;
+    EXPECT_EQ(updated.error().code, ErrorCode::kRuleViolation) << what;
+  }
+  EXPECT_EQ(operations_.Get(ticket_.id), ticket_);
+}
+
+TEST_F(RefundTest, AnExpenseWithRefundsCanChangeWithinTheRules) {
+  const Operation refund = Post(Draft(GoodRefund()));  // 8 Nov, Card, 40.00
+
+  // Another account in its currency, the day of its refund, another amount
+  // and another category: its refund follows the category.
+  const Result<Operation> updated = operation_service_.Update(
+      ticket_.id, Ticket(Date(2026, 11, 8), card_.id, travel_.id, Eur(3000)));
+
+  ASSERT_TRUE(updated.has_value()) << updated.error().message;
+  Refund moved = GoodRefund();
+  moved.category_id = travel_.id;
+  EXPECT_EQ(operations_.Get(refund.id)->draft, Draft(moved));
+}
+
+TEST_F(RefundTest, ARefundOnAnArchivedAccountFreezesTheCategory) {
+  Post(Draft(GoodRefund()));  // on Card
+  ASSERT_TRUE(account_service_.Archive(card_.id).has_value());
+
+  const Result<Operation> recategorized = operation_service_.Update(
+      ticket_.id, Ticket(Date(2026, 11, 1), cash_.id, travel_.id, Eur(10000)));
+  const Result<Operation> other_amount = operation_service_.Update(
+      ticket_.id, Ticket(Date(2026, 11, 1), cash_.id, food_.id, Eur(12000)));
+
+  ASSERT_FALSE(recategorized.has_value());
+  EXPECT_EQ(recategorized.error().code, ErrorCode::kRuleViolation);
+  // The category stays: other changes are fine.
+  EXPECT_TRUE(other_amount.has_value());
+}
 
 TEST_F(OperationServiceTest, NeverStoresAnOperationThatBreaksARule) {
   MockOperationRepository mock_operations;

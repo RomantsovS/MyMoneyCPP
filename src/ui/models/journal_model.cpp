@@ -65,6 +65,8 @@ QString KindText(core::OperationType type) {
       return QStringLiteral("income");
     case core::OperationType::kTransfer:
       return QStringLiteral("transfer");
+    case core::OperationType::kRefund:
+      return QStringLiteral("refund");
   }
   return {};
 }

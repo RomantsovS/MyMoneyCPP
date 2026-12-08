@@ -69,6 +69,8 @@ std::string_view OperationTypeToText(core::OperationType type) {
       return "income";
     case core::OperationType::kTransfer:
       return "transfer";
+    case core::OperationType::kRefund:
+      return "refund";
   }
   core::CheckFailed("unknown OperationType", std::source_location::current());
 }
@@ -82,6 +84,9 @@ core::Result<core::OperationType> OperationTypeFromText(std::string_view text) {
   }
   if (text == "transfer") {
     return core::OperationType::kTransfer;
+  }
+  if (text == "refund") {
+    return core::OperationType::kRefund;
   }
   return BadText("operation type", text);
 }

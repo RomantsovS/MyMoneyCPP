@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -65,7 +66,7 @@ Result<OperationDraft> OperationDraft::Expense(std::chrono::year_month_day date,
                                                Money amount,
                                                std::string comment) {
   return SingleMovement(OperationType::kExpense, date, account_id, category_id,
-                        amount, std::move(comment));
+                        amount, std::move(comment), std::nullopt);
 }
 
 Result<OperationDraft> OperationDraft::Income(std::chrono::year_month_day date,
@@ -74,25 +75,35 @@ Result<OperationDraft> OperationDraft::Income(std::chrono::year_month_day date,
                                               Money amount,
                                               std::string comment) {
   return SingleMovement(OperationType::kIncome, date, account_id, category_id,
-                        amount, std::move(comment));
+                        amount, std::move(comment), std::nullopt);
+}
+
+Result<OperationDraft> OperationDraft::Refund(
+    std::chrono::year_month_day date, AccountId account_id,
+    CategoryId category_id, Money amount, std::string comment,
+    std::optional<OperationId> refund_of) {
+  return SingleMovement(OperationType::kRefund, date, account_id, category_id,
+                        amount, std::move(comment), refund_of);
 }
 
 // Each step runs only if the previous one succeeded; the first error is
 // returned unchanged (std::expected's monadic operations, C++23).
 Result<OperationDraft> OperationDraft::SingleMovement(
     OperationType type, std::chrono::year_month_day date, AccountId account_id,
-    CategoryId category_id, Money amount, std::string comment) {
+    CategoryId category_id, Money amount, std::string comment,
+    std::optional<OperationId> refund_of) {
   return ValidateDate(date)
       .and_then([&] { return ValidateAmount(amount, "amount"); })
       .transform([&] {
-        // An expense takes money out of the account, an income brings it in.
+        // An expense takes money out of the account; an income and a refund
+        // bring it in.
         const Money signed_amount =
             type == OperationType::kExpense ? -amount : amount;
         std::vector<Movement> movements{{.account_id = account_id,
                                          .category_id = category_id,
                                          .amount = signed_amount}};
         return OperationDraft(date, type, std::move(comment),
-                              std::move(movements));
+                              std::move(movements), refund_of);
       });
 }
 
@@ -117,7 +128,8 @@ Result<OperationDraft> OperationDraft::Transfer(
              .amount = amount_in},
         };
         return OperationDraft(date, OperationType::kTransfer,
-                              std::move(comment), std::move(movements));
+                              std::move(comment), std::move(movements),
+                              std::nullopt);
       });
 }
 
