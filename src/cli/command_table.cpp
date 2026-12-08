@@ -43,6 +43,12 @@ constexpr std::array<std::string_view, 4> kTransferOptions{
     "amount-in",
     "rate",
 };
+constexpr std::array<std::string_view, 4> kRefundOptions{
+    "of",
+    "account",
+    "date",
+    "comment",
+};
 constexpr std::array<std::string_view, 3> kJournalOptions{"from", "to",
                                                           "account"};
 constexpr std::array<std::string_view, 2> kBalanceOptions{"date", "in"};
@@ -55,7 +61,7 @@ constexpr std::array<std::string_view, 3> kRateSetOptions{
 constexpr std::array<std::string_view, 1> kQuote{"quote"};
 
 // clang-format off
-const std::array<CommandSpec, 18> kCommands{{
+const std::array<CommandSpec, 19> kCommands{{
     {.name = "currency add", .usage = "<CODE> --digits N",
      .description = "Add a currency, e.g. EUR with 2 decimal places",
      .min_arguments = 1, .max_arguments = 1,
@@ -138,6 +144,14 @@ const std::array<CommandSpec, 18> kCommands{{
      .min_arguments = 3, .max_arguments = 3,
      .options = kTransferOptions, .required_options = kNone,
      .handler = commands::Transfer},
+    {.name = "refund",
+     .usage = "(<account> <category> <amount> | --of ID [<amount>] [--account NAME]) "
+              "[--date D] [--comment TEXT]",
+     .description = "Record money back for an expense (--of ID: for expense #ID, by default "
+                    "to its account, the amount not refunded yet)",
+     .min_arguments = 0, .max_arguments = 3,
+     .options = kRefundOptions, .required_options = kNone,
+     .handler = commands::Refund,},
     {.name = "journal", .usage = "[--from D] [--to D] [--account NAME]",
      .description = "List operations, oldest first",
      .min_arguments = 0, .max_arguments = 0,
@@ -216,7 +230,9 @@ std::string HelpText() {
       "spaces.\n"
       "Amounts: 12.50 or 12,50. Dates: YYYY-MM-DD (default: today).\n"
       "Operations are saved even when an account goes below zero; a warning "
-      "line\nnames it, unless the account has --below-zero allowed.\n"
+      "line\nnames it, unless the account has --below-zero allowed. So are "
+      "refunds that\nadd up to more than their expense.\n"
+      "Operations are named by the #id the journal shows.\n"
       "--db FILE: the database to use (default: your user data folder).\n"
       "<command> --help shows the usage of one command.\n";
   return text;

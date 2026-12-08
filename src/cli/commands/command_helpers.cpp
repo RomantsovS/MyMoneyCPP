@@ -19,6 +19,7 @@
 #include "core/date_text.h"
 #include "core/error.h"
 #include "core/money.h"
+#include "core/operation.h"
 #include "core/repositories/currency_repository.h"
 
 namespace mymoney::cli::commands {
@@ -52,6 +53,20 @@ core::Result<std::string> MoneyText::Format(const core::Money& money) {
     return std::format("{} {}", core::FormatAmount(money.minor_units(), digits),
                        money.currency().code());
   });
+}
+
+std::string_view OperationTypeName(core::OperationType type) {
+  switch (type) {
+    case core::OperationType::kExpense:
+      return "expense";
+    case core::OperationType::kIncome:
+      return "income";
+    case core::OperationType::kTransfer:
+      return "transfer";
+    case core::OperationType::kRefund:
+      return "refund";
+  }
+  core::CheckFailed("unknown OperationType", std::source_location::current());
 }
 
 std::string_view RateSourceText(core::RateSource source) {
@@ -137,12 +152,17 @@ std::string TextTable::Render() const {
   std::string text;
   for (const std::vector<std::string>& row : rows_) {
     std::string line;
+    bool first = true;
     for (std::size_t column = 0; column < row.size(); ++column) {
+      if (widths.at(column) == 0) {
+        continue;  // empty in every row: left out
+      }
       const std::string& cell = row.at(column);
       const std::string padding(widths.at(column) - DisplayWidth(cell), ' ');
-      if (column > 0) {
+      if (!first) {
         line += "  ";
       }
+      first = false;
       line += alignment_.at(column) == Align::kRight ? padding + cell
                                                      : cell + padding;
     }

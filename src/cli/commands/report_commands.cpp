@@ -1,6 +1,7 @@
 // Read-only commands: journal, balance.
 
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <map>
@@ -16,6 +17,7 @@
 #include "cli/commands/commands.h"
 #include "cli/context.h"
 #include "core/account.h"
+#include "core/amount_text.h"
 #include "core/category.h"
 #include "core/currency.h"
 #include "core/currency_code.h"
@@ -53,45 +55,66 @@ core::Result<Names> LoadNames(Context& context) {
       });
 }
 
-std::string_view TypeText(core::OperationType type) {
-  switch (type) {
-    case core::OperationType::kExpense:
-      return "expense";
-    case core::OperationType::kIncome:
-      return "income";
-    case core::OperationType::kTransfer:
-      return "transfer";
-    case core::OperationType::kRefund:
-      return "refund";
+// The refunded total of each expense in `operations` that has refunds.
+using RefundedTotals = std::map<core::OperationId, std::int64_t>;
+
+core::Result<RefundedTotals> LoadRefundedTotals(
+    const Context& context, const std::vector<core::Operation>& operations) {
+  std::vector<core::OperationId> expenses;
+  for (const core::Operation& operation : operations) {
+    if (operation.draft.type() == core::OperationType::kExpense) {
+      expenses.push_back(operation.id);
+    }
   }
-  return "?";
+  return context.operations->SumRefunds(expenses).transform(
+      [](const std::vector<core::RefundedTotal>& totals) {
+        RefundedTotals result;
+        for (const core::RefundedTotal& total : totals) {
+          result.emplace(total.expense_id, total.minor_units);
+        }
+        return result;
+      });
 }
 
-// One journal row: date, type, account(s), category, amount, comment.
-core::Result<std::vector<std::string>> JournalRow(
-    const core::Operation& operation, const Names& names, MoneyText& money) {
+// The note of a journal row (ADR-0022): "refunded 90.00 of 100.00" for an
+// expense with refunds, "refund of #7" for a linked refund.
+core::Result<std::string> RefundNote(const core::Operation& operation,
+                                     const RefundedTotals& refunded,
+                                     MoneyText& money) {
   const core::OperationDraft& draft = operation.draft;
-  const core::Movement& first = draft.movements().front();
-  const std::string date = core::FormatDate(draft.date());
-  const std::string type(TypeText(draft.type()));
-
-  if (draft.type() != core::OperationType::kTransfer) {
-    return money.Format(first.amount).transform([&](std::string amount) {
-      return std::vector<std::string>{
-          date,
-          type,
-          names.accounts.at(first.account_id),
-          first.category_id ? names.categories.at(*first.category_id) : "",
-          std::move(amount),
-          draft.comment()};
-    });
+  if (const std::optional<core::OperationId> expense = draft.refund_of();
+      expense.has_value()) {
+    return std::format("refund of #{}", expense->value());
   }
+  const auto total = refunded.find(operation.id);
+  if (total == refunded.end()) {
+    return std::string();
+  }
+  const core::Money spent = -draft.movements().front().amount;
+  return money.Digits(spent.currency()).transform([&](int digits) {
+    return std::format(
+        "refunded {} of {}{}", core::FormatAmount(total->second, digits),
+        core::FormatAmount(spent.minor_units(), digits),
+        total->second > spent.minor_units() ? ", more than spent" : "");
+  });
+}
 
-  // A transfer: "From → To" and "100.00 EUR" or "100.00 EUR → 108.50 USD".
+// The amount column: "-12.50 EUR", "+10.00 EUR" for a refund (ADR-0022), and
+// for a transfer "100.00 EUR" or "100.00 EUR → 108.50 USD".
+core::Result<std::string> AmountText(const core::OperationDraft& draft,
+                                     MoneyText& money) {
+  const core::Movement& first = draft.movements().front();
+  switch (draft.type()) {
+    case core::OperationType::kExpense:
+    case core::OperationType::kIncome:
+      return money.Format(first.amount);
+    case core::OperationType::kRefund:
+      return money.Format(first.amount)
+          .transform([](const std::string& amount) { return "+" + amount; });
+    case core::OperationType::kTransfer:
+      break;
+  }
   const core::Movement& second = draft.movements().back();
-  const std::string accounts =
-      std::format("{} → {}", names.accounts.at(first.account_id),
-                  names.accounts.at(second.account_id));
   return money.Format(-first.amount)
       .and_then([&](const std::string& out) -> core::Result<std::string> {
         if (first.amount.currency() == second.amount.currency()) {
@@ -101,10 +124,42 @@ core::Result<std::vector<std::string>> JournalRow(
             .transform([&](const std::string& in) {
               return std::format("{} → {}", out, in);
             });
-      })
-      .transform([&](std::string amount) {
+      });
+}
+
+// One journal row: #id, date, type, account(s) ("From → To" for a transfer),
+// category, amount, note, comment.
+core::Result<std::vector<std::string>> JournalRow(
+    const core::Operation& operation, const Names& names,
+    const RefundedTotals& refunded, MoneyText& money) {
+  const core::OperationDraft& draft = operation.draft;
+  const core::Movement& first = draft.movements().front();
+  std::string accounts = names.accounts.at(first.account_id);
+  if (draft.type() == core::OperationType::kTransfer) {
+    accounts =
+        std::format("{} → {}", accounts,
+                    names.accounts.at(draft.movements().back().account_id));
+  }
+  const std::optional<core::CategoryId> category_id = first.category_id;
+  std::string category =
+      category_id.has_value() ? names.categories.at(*category_id) : "";
+
+  const core::Result<std::string> amount = AmountText(draft, money);
+  if (!amount) {
+    return std::unexpected(amount.error());
+  }
+  return RefundNote(operation, refunded, money)
+      .transform([&](std::string note) {
         return std::vector<std::string>{
-            date, type, accounts, "", std::move(amount), draft.comment()};
+            std::format("#{}", operation.id.value()),
+            core::FormatDate(draft.date()),
+            std::string(OperationTypeName(draft.type())),
+            std::move(accounts),
+            std::move(category),
+            *amount,
+            std::move(note),
+            draft.comment(),
+        };
       });
 }
 
@@ -141,14 +196,27 @@ core::Result<std::string> Journal(Context& context, const CommandCall& call) {
   if (operations->empty()) {
     return std::string("No operations.\n");
   }
+  const core::Result<RefundedTotals> refunded =
+      LoadRefundedTotals(context, *operations);
+  if (!refunded) {
+    return std::unexpected(refunded.error());
+  }
 
   using Align = TextTable::Align;
-  TextTable table({Align::kLeft, Align::kLeft, Align::kLeft, Align::kLeft,
-                   Align::kRight, Align::kLeft});
+  TextTable table({
+      Align::kRight,  // #id
+      Align::kLeft,   // date
+      Align::kLeft,   // type
+      Align::kLeft,   // account(s)
+      Align::kLeft,   // category
+      Align::kRight,  // amount
+      Align::kLeft,   // note
+      Align::kLeft,   // comment
+  });
   MoneyText money(context.currencies);
   for (const core::Operation& operation : *operations) {
     core::Result<std::vector<std::string>> row =
-        JournalRow(operation, *names, money);
+        JournalRow(operation, *names, *refunded, money);
     if (!row) {
       return std::unexpected(std::move(row).error());
     }

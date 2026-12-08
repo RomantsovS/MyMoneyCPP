@@ -15,6 +15,7 @@
 #include "core/services/operation_service.h"
 #include "core/services/rate_service.h"
 #include "core/services/rate_update_service.h"
+#include "core/services/refund_service.h"
 #include "storage/app_services.h"
 
 namespace mymoney::cli {
@@ -37,6 +38,7 @@ struct Context {
   core::ConversionService* conversion_service;
   core::RateService* rate_service;
   core::RateUpdateService* rate_update_service;
+  core::RefundService* refund_service;
 
   // "Today" for commands without --date; injected so tests are repeatable.
   std::chrono::year_month_day today;
@@ -58,6 +60,7 @@ inline Context MakeContext(storage::AppServices& app,
       .conversion_service = app.conversion_service(),
       .rate_service = app.rate_service(),
       .rate_update_service = app.rate_update_service(),
+      .refund_service = app.refund_service(),
       .today = today,
   };
 }

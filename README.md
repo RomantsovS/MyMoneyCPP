@@ -116,7 +116,7 @@ An operation that takes an account below zero is saved, and a line warns about i
 code stays 0):
 
 ```
-Added expense: 200.00 EUR from 'Cash EUR' (Restaurants) on 2026-10-19.
+Added expense #6: 200.00 EUR from 'Cash EUR' (Restaurants) on 2026-10-19.
 Warning: 'Cash EUR' goes below zero: -12.50 EUR on 2026-10-19.
 ```
 
@@ -126,6 +126,30 @@ An account that may go below zero (a credit card, a loan) never warns:
 mymoney-cli account add "Credit card" --currency EUR --below-zero allowed
 mymoney-cli account set "Cash EUR" --below-zero allowed      # or warn, the default
 ```
+
+### Refunds
+
+A refund is money back for an expense (ADR-0022). It has the expense's category and lowers
+what was spent in it. `--of` names the expense by the `#id` that `journal` and the "Added"
+lines show; without an amount the refund is what is not refunded yet, to the expense's
+account (`--account` picks another account in the same currency). A refund without `--of`
+(cashback, an expense older than the data) names its account and category:
+
+```
+mymoney-cli refund --of 6 50 --date 2026-10-25      # 50.00 EUR back of expense #6
+mymoney-cli refund --of 6                           # the remaining 150.00 EUR
+mymoney-cli refund "Card EUR" Groceries 1.50 --comment cashback
+```
+
+The journal shows how much of an expense came back:
+
+```
+#6  2026-10-19  expense  Cash EUR  Restaurants  -200.00 EUR  refunded 200.00 of 200.00
+#7  2026-10-25  refund   Cash EUR  Restaurants   +50.00 EUR  refund of #6
+```
+
+Refunds that add up to more than their expense are saved with a warning line, like a
+balance below zero.
 
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and

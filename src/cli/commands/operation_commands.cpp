@@ -1,12 +1,16 @@
-// Commands that record operations: expense, income, transfer.
+// Commands that record operations: expense, income, transfer, refund.
 
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <memory>
 #include <optional>
+#include <source_location>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -16,13 +20,17 @@
 #include "cli/context.h"
 #include "core/account.h"
 #include "core/category.h"
+#include "core/check.h"
 #include "core/currency_code.h"
 #include "core/date_text.h"
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/rate_ratio.h"
+#include "core/repositories/operation_repository.h"
 #include "core/services/balance_service.h"
+#include "core/services/refund_service.h"
+#include "core/strong_id.h"
 
 namespace mymoney::cli::commands {
 namespace {
@@ -55,19 +63,48 @@ core::Status CheckNotAGroup(Context& context, const core::Category& category) {
       });
 }
 
-// Saves `draft` and returns one line for each account it takes below zero
-// (ADR-0021). The check runs first, against the balances without the draft;
-// a warning does not stop the save, so scripts and the import go on.
-core::Result<std::string> PostAndWarn(const Context& context, MoneyText& money,
-                                      const core::OperationDraft& draft) {
+// The line of an over-refund warning (ADR-0022).
+core::Result<std::string> RefundWarningText(
+    MoneyText& money, const core::RefundWarning& warning) {
+  const core::Result<std::string> refunded = money.Format(warning.refunded);
+  if (!refunded) {
+    return std::unexpected(refunded.error());
+  }
+  return money.Format(-warning.expense.draft.movements().front().amount)
+      .transform([&](const std::string& spent) {
+        return std::format(
+            "Warning: the refunds of expense #{} add up to {}, more than the "
+            "expense ({}).\n",
+            warning.expense.id.value(), *refunded, spent);
+      });
+}
+
+// What PostAndWarn saved: the new operation's id and the warning lines.
+struct Posted {
+  core::OperationId id;
+  std::string warnings;
+};
+
+// Saves `draft` and returns its id with one warning line for each account it
+// takes below zero (ADR-0021) and for an expense whose refunds it makes
+// larger than the expense (ADR-0022). The checks run first, against the data
+// without the draft; a warning does not stop the save, so scripts and the
+// import go on.
+core::Result<Posted> PostAndWarn(const Context& context, MoneyText& money,
+                                 const core::OperationDraft& draft) {
   const core::Result<std::vector<core::BalanceWarning>> warnings =
       context.balance_service->CheckDraft(draft);
   if (!warnings) {
     return std::unexpected(warnings.error());
   }
-  if (const core::Result<core::Operation> posted =
-          context.operation_service->Post(draft);
-      !posted) {
+  const core::Result<std::optional<core::RefundWarning>> refund_warning =
+      context.refund_service->CheckDraft(draft);
+  if (!refund_warning) {
+    return std::unexpected(refund_warning.error());
+  }
+  const core::Result<core::Operation> posted =
+      context.operation_service->Post(draft);
+  if (!posted) {
     return std::unexpected(posted.error());
   }
   std::string text;
@@ -80,10 +117,40 @@ core::Result<std::string> PostAndWarn(const Context& context, MoneyText& money,
                         warning.account.name, *lowest,
                         core::FormatDate(warning.date));
   }
-  return text;
+  if (const std::optional<core::RefundWarning>& warning = *refund_warning;
+      warning.has_value()) {
+    const core::Result<std::string> line = RefundWarningText(money, *warning);
+    if (!line) {
+      return std::unexpected(line.error());
+    }
+    text += *line;
+  }
+  return Posted{.id = posted->id, .warnings = std::move(text)};
 }
 
-// expense and income: <account> <category> <amount> [--date] [--comment].
+core::Result<core::OperationDraft> SingleMovementDraft(
+    core::OperationType type, std::chrono::year_month_day date,
+    const core::Account& account, const core::Category& category,
+    const core::Money& amount, std::string comment) {
+  switch (type) {
+    case core::OperationType::kExpense:
+      return core::OperationDraft::Expense(date, account.id, category.id,
+                                           amount, std::move(comment));
+    case core::OperationType::kIncome:
+      return core::OperationDraft::Income(date, account.id, category.id, amount,
+                                          std::move(comment));
+    case core::OperationType::kRefund:
+      return core::OperationDraft::Refund(date, account.id, category.id, amount,
+                                          std::move(comment), std::nullopt);
+    case core::OperationType::kTransfer:
+      break;
+  }
+  core::CheckFailed("not a single-movement type",
+                    std::source_location::current());
+}
+
+// expense, income and refund without --of: <account> <category> <amount>
+// [--date] [--comment].
 core::Result<std::string> AddSingleMovement(Context& context,
                                             const CommandCall& call,
                                             core::OperationType type) {
@@ -111,26 +178,142 @@ core::Result<std::string> AddSingleMovement(Context& context,
   if (!date) {
     return std::unexpected(date.error());
   }
-  std::string comment(call.Option("comment").value_or(""));
-
   const bool expense = type == core::OperationType::kExpense;
-  core::Result<core::OperationDraft> draft =
-      expense ? core::OperationDraft::Expense(*date, account->id, category->id,
-                                              *amount, std::move(comment))
-              : core::OperationDraft::Income(*date, account->id, category->id,
-                                             *amount, std::move(comment));
-  return draft
+  return SingleMovementDraft(type, *date, *account, *category, *amount,
+                             std::string(call.Option("comment").value_or("")))
       .and_then([&](const core::OperationDraft& valid) {
         return PostAndWarn(context, money, valid);
       })
-      .and_then([&](const std::string& warnings) {
+      .and_then([&](const Posted& posted) {
         return money.Format(*amount).transform(
             [&](const std::string& amount_text) {
-              return std::format("Added {}: {} {} '{}' ({}) on {}.\n",
-                                 expense ? "expense" : "income", amount_text,
-                                 expense ? "from" : "to", account->name,
-                                 category->name, core::FormatDate(*date)) +
-                     warnings;
+              return std::format("Added {} #{}: {} {} '{}' ({}) on {}.\n",
+                                 OperationTypeName(type), posted.id.value(),
+                                 amount_text, expense ? "from" : "to",
+                                 account->name, category->name,
+                                 core::FormatDate(*date)) +
+                     posted.warnings;
+            });
+      });
+}
+
+// "#7" or "7": the id of an operation, as the journal shows it.
+core::Result<core::OperationId> ParseOperationId(std::string_view text) {
+  std::string_view digits = text;
+  if (digits.starts_with('#')) {
+    digits.remove_prefix(1);
+  }
+  const char* const first = std::to_address(digits.begin());
+  const char* const last = std::to_address(digits.end());
+  core::OperationId::ValueType value = 0;
+  const auto [end, error] = std::from_chars(first, last, value);
+  if (digits.empty() || error != std::errc() || end != last || value <= 0) {
+    return core::MakeError(
+        core::ErrorCode::kInvalidArgument,
+        std::format("'{}' is not an operation id: give the number the "
+                    "journal shows, e.g. 12 or #12",
+                    text));
+  }
+  return core::OperationId(value);
+}
+
+// What is not refunded yet of `expense`, in its currency.
+core::Result<core::Money> NotRefundedYet(const Context& context,
+                                         const core::Operation& expense) {
+  const core::Money spent = -expense.draft.movements().front().amount;
+  return context.operations->SumRefunds({expense.id})
+      .and_then([&](const std::vector<core::RefundedTotal>& totals)
+                    -> core::Result<core::Money> {
+        const std::int64_t refunded =
+            totals.empty() ? 0 : totals.front().minor_units;
+        if (refunded >= spent.minor_units()) {
+          return core::MakeError(
+              core::ErrorCode::kRuleViolation,
+              std::format("expense #{} is refunded in full already; give the "
+                          "amount to refund more",
+                          expense.id.value()));
+        }
+        return core::Money(spent.minor_units() - refunded, spent.currency());
+      });
+}
+
+// The account of `refund --of`: --account, or the expense's own.
+core::Result<core::Account> RefundAccount(const Context& context,
+                                          const CommandCall& call,
+                                          const core::Operation& expense) {
+  if (const std::optional<std::string_view> name = call.Option("account")) {
+    return context.accounts->GetByName(*name);
+  }
+  return context.accounts->Get(expense.draft.movements().front().account_id);
+}
+
+// refund --of <id> [<amount>] [--account NAME] [--date] [--comment]
+// (ADR-0022): the category is the expense's, the amount by default what is
+// not refunded yet.
+core::Result<std::string> AddLinkedRefund(Context& context,
+                                          const CommandCall& call,
+                                          std::string_view of) {
+  if (call.arguments.size() > 1) {
+    return core::MakeError(
+        core::ErrorCode::kInvalidArgument,
+        "'refund --of' takes one argument at most: the amount; the "
+        "category is the expense's, the account goes with --account");
+  }
+  const core::Result<core::Operation> expense = ParseOperationId(of).and_then(
+      [&](core::OperationId id) { return context.operations->Get(id); });
+  if (!expense) {
+    return std::unexpected(expense.error());
+  }
+  const core::Movement& spent = expense->draft.movements().front();
+  const std::optional<core::CategoryId> category_id = spent.category_id;
+  if (expense->draft.type() != core::OperationType::kExpense ||
+      !category_id.has_value()) {
+    return core::MakeError(
+        core::ErrorCode::kRuleViolation,
+        std::format("operation #{} is not an expense; only expenses can be "
+                    "refunded",
+                    expense->id.value()));
+  }
+  const core::Result<core::Category> category =
+      context.categories->Get(*category_id);
+  if (!category) {
+    return std::unexpected(category.error());
+  }
+  const core::Result<core::Account> account =
+      RefundAccount(context, call, *expense);
+  if (!account) {
+    return std::unexpected(account.error());
+  }
+  MoneyText money(context.currencies);
+  const core::Result<core::Money> amount =
+      call.arguments.empty()
+          ? NotRefundedYet(context, *expense)
+          : money.Parse(call.arguments.front(), account->currency);
+  if (!amount) {
+    return std::unexpected(amount.error());
+  }
+  const core::Result<std::chrono::year_month_day> date =
+      DateOption(call, "date", context.today);
+  if (!date) {
+    return std::unexpected(date.error());
+  }
+
+  return core::OperationDraft::Refund(
+             *date, account->id, category->id, *amount,
+             std::string(call.Option("comment").value_or("")), expense->id)
+      .and_then([&](const core::OperationDraft& valid) {
+        return PostAndWarn(context, money, valid);
+      })
+      .and_then([&](const Posted& posted) {
+        return money.Format(*amount).transform(
+            [&](const std::string& amount_text) {
+              return std::format(
+                         "Added refund #{} of expense #{}: {} to '{}' ({}) "
+                         "on {}.\n",
+                         posted.id.value(), expense->id.value(), amount_text,
+                         account->name, category->name,
+                         core::FormatDate(*date)) +
+                     posted.warnings;
             });
       });
 }
@@ -253,7 +436,7 @@ core::Result<std::string> Transfer(Context& context, const CommandCall& call) {
       .and_then([&](const core::OperationDraft& valid) {
         return PostAndWarn(context, money, valid);
       })
-      .and_then([&](const std::string& warnings) -> core::Result<std::string> {
+      .and_then([&](const Posted& posted) -> core::Result<std::string> {
         const core::Result<std::string> out_text = money.Format(*amount_out);
         if (!out_text) {
           return std::unexpected(out_text.error());
@@ -267,11 +450,31 @@ core::Result<std::string> Transfer(Context& context, const CommandCall& call) {
             amount_in->currency() == amount_out->currency()
                 ? std::string()
                 : std::format(" ({})", *in_text);
-        return std::format("Added transfer: {} from '{}' to '{}'{} on {}.\n",
-                           *out_text, from->name, to->name, received,
-                           core::FormatDate(*date)) +
-               warnings;
+        return std::format(
+                   "Added transfer #{}: {} from '{}' to '{}'{} on {}.\n",
+                   posted.id.value(), *out_text, from->name, to->name, received,
+                   core::FormatDate(*date)) +
+               posted.warnings;
       });
+}
+
+// refund <account> <category> <amount>, or refund --of <id> [<amount>]
+// [--account NAME]; both with [--date] [--comment] (ADR-0022).
+core::Result<std::string> Refund(Context& context, const CommandCall& call) {
+  if (const std::optional<std::string_view> of = call.Option("of")) {
+    return AddLinkedRefund(context, call, *of);
+  }
+  if (call.Option("account").has_value()) {
+    return core::MakeError(core::ErrorCode::kInvalidArgument,
+                           "--account is for 'refund --of'; without --of, "
+                           "the account is the first argument");
+  }
+  if (call.arguments.size() != 3) {
+    return core::MakeError(core::ErrorCode::kInvalidArgument,
+                           "'refund' needs <account> <category> <amount>, or "
+                           "--of <id> for a refund of an expense");
+  }
+  return AddSingleMovement(context, call, core::OperationType::kRefund);
 }
 
 }  // namespace mymoney::cli::commands

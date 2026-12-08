@@ -15,6 +15,7 @@
 #include "core/currency_code.h"
 #include "core/error.h"
 #include "core/money.h"
+#include "core/operation.h"
 #include "core/repositories/currency_repository.h"
 
 namespace mymoney::cli::commands {
@@ -46,6 +47,9 @@ class MoneyText {
 [[nodiscard]] core::Result<std::optional<std::chrono::year_month_day>>
 OptionalDateOption(const CommandCall& call, std::string_view name);
 
+// "expense", "income", "transfer", "refund".
+[[nodiscard]] std::string_view OperationTypeName(core::OperationType type);
+
 // "auto", "ecb", "cbr", "manual", "off" (ADR-0020).
 [[nodiscard]] std::string_view RateSourceText(core::RateSource source);
 [[nodiscard]] core::Result<core::RateSource> ParseRateSource(
@@ -56,7 +60,7 @@ OptionalDateOption(const CommandCall& call, std::string_view name);
 [[nodiscard]] std::size_t DisplayWidth(std::string_view text);
 
 // A plain text table: columns separated by two spaces, aligned by display
-// width, no trailing spaces.
+// width, no trailing spaces. A column that is empty in every row is left out.
 class TextTable {
  public:
   enum class Align : std::uint8_t { kLeft, kRight };

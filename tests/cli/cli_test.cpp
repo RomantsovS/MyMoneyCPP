@@ -64,26 +64,27 @@ TEST_F(CliTest, RecordsAMonthAndShowsJournalAndBalances) {
   AddExampleData();
   EXPECT_EQ(
       Ok({"income", "Card EUR", "Зарплата", "3000", "--date", "2026-10-01"}),
-      "Added income: 3000.00 EUR to 'Card EUR' (Зарплата) on 2026-10-01.\n");
+      "Added income #1: 3000.00 EUR to 'Card EUR' (Зарплата) on 2026-10-01.\n");
   EXPECT_EQ(Ok({"transfer", "Card EUR", "Наличные USD", "100", "--amount-in",
                 "108.50", "--date", "2026-10-03"}),
-            "Added transfer: 100.00 EUR from 'Card EUR' to 'Наличные USD' "
+            "Added transfer #2: 100.00 EUR from 'Card EUR' to 'Наличные USD' "
             "(108.50 USD) on 2026-10-03.\n");
   // Without --date: the context's "today", 2026-10-18.
   EXPECT_EQ(
       Ok({"expense", "Card EUR", "Restaurants", "12,5", "--comment", "lunch"}),
-      "Added expense: 12.50 EUR from 'Card EUR' (Restaurants) on "
+      "Added expense #3: 12.50 EUR from 'Card EUR' (Restaurants) on "
       "2026-10-18.\n");
 
-  // Columns: date, type, account(s), category, amount (right-aligned),
-  // comment; two spaces between columns, widths from the widest cell.
+  // Columns: #id, date, type, account(s), category, amount (right-aligned),
+  // note (refunds), comment; two spaces between columns, widths from the
+  // widest cell; a column empty in every row is left out.
   EXPECT_EQ(Ok({"journal"}),
-            "2026-10-01  income    Card EUR                 "
+            "#1  2026-10-01  income    Card EUR                 "
             "Зарплата                 "
             "3000.00 EUR\n"
-            "2026-10-03  transfer  Card EUR → Наличные USD               "
+            "#2  2026-10-03  transfer  Card EUR → Наличные USD               "
             "100.00 EUR → 108.50 USD\n"
-            "2026-10-18  expense   Card EUR                 "
+            "#3  2026-10-18  expense   Card EUR                 "
             "Restaurants               "
             "-12.50 EUR  lunch\n");
   EXPECT_EQ(Ok({"balance"}),
@@ -102,9 +103,9 @@ TEST_F(CliTest, JournalFiltersByPeriodAndAccount) {
   Ok({"expense", "Card EUR", "Groceries", "7", "--date", "2026-10-05"});
 
   EXPECT_EQ(Ok({"journal", "--from", "2026-10-01"}),
-            "2026-10-05  expense  Card EUR  Groceries  -7.00 EUR\n");
+            "#2  2026-10-05  expense  Card EUR  Groceries  -7.00 EUR\n");
   EXPECT_EQ(Ok({"journal", "--account", "Cash EUR"}),
-            "2026-09-30  expense  Cash EUR  Groceries  -5.00 EUR\n");
+            "#1  2026-09-30  expense  Cash EUR  Groceries  -5.00 EUR\n");
   EXPECT_EQ(Ok({"journal", "--to", "2026-01-01"}), "No operations.\n");
 }
 
@@ -168,12 +169,12 @@ TEST_F(CliTest, TransferBetweenCurrenciesAtARate) {
 
   EXPECT_EQ(
       Ok({"transfer", "Card EUR", "Наличные USD", "100", "--rate", "1,0842"}),
-      "Added transfer: 100.00 EUR from 'Card EUR' to 'Наличные USD' "
+      "Added transfer #2: 100.00 EUR from 'Card EUR' to 'Наличные USD' "
       "(108.42 USD) on 2026-10-18.\n");
   // 10.05 * 1.5 = 15.075: rounded half away from zero.
   EXPECT_EQ(
       Ok({"transfer", "Card EUR", "Наличные USD", "10.05", "--rate", "1.5"}),
-      "Added transfer: 10.05 EUR from 'Card EUR' to 'Наличные USD' "
+      "Added transfer #3: 10.05 EUR from 'Card EUR' to 'Наличные USD' "
       "(15.08 USD) on 2026-10-18.\n");
   EXPECT_EQ(Ok({"balance", "Наличные USD"}), "Наличные USD  123.50 USD\n");
 }
@@ -205,33 +206,148 @@ TEST_F(CliTest, WarnsWhenAnAccountGoesBelowZero) {
 
   EXPECT_EQ(
       Ok({"expense", "Card EUR", "Groceries", "120", "--date", "2026-10-05"}),
-      "Added expense: 120.00 EUR from 'Card EUR' (Groceries) on "
+      "Added expense #2: 120.00 EUR from 'Card EUR' (Groceries) on "
       "2026-10-05.\n"
       "Warning: 'Card EUR' goes below zero: -20.00 EUR on 2026-10-05.\n");
   // A transfer warns about its source only; the lowest balance counts.
   EXPECT_EQ(Ok({"transfer", "Card EUR", "Наличные USD", "5", "--rate", "1.1",
                 "--date", "2026-10-03"}),
-            "Added transfer: 5.00 EUR from 'Card EUR' to 'Наличные USD' "
+            "Added transfer #3: 5.00 EUR from 'Card EUR' to 'Наличные USD' "
             "(5.50 USD) on 2026-10-03.\n"
             "Warning: 'Card EUR' goes below zero: -25.00 EUR on 2026-10-05.\n");
   // An income does not lower a balance, so it never warns.
   EXPECT_EQ(Ok({"income", "Card EUR", "Зарплата", "10"}),
-            "Added income: 10.00 EUR to 'Card EUR' (Зарплата) on "
+            "Added income #4: 10.00 EUR to 'Card EUR' (Зарплата) on "
             "2026-10-18.\n");
   EXPECT_EQ(Ok({"balance", "Card EUR"}), "Card EUR  -15.00 EUR\n");
 
   EXPECT_EQ(Ok({"account", "set", "Card EUR", "--below-zero", "allowed"}),
             "Account 'Card EUR' may go below zero now.\n");
   EXPECT_EQ(Ok({"expense", "Card EUR", "Groceries", "1"}),
-            "Added expense: 1.00 EUR from 'Card EUR' (Groceries) on "
+            "Added expense #5: 1.00 EUR from 'Card EUR' (Groceries) on "
             "2026-10-18.\n");
   EXPECT_EQ(Ok({"account", "set", "Card EUR", "--below-zero", "warn"}),
             "Account 'Card EUR' warns when it goes below zero now.\n");
   // Only the days from the operation's date on count: not -25.00 on 10-05.
   EXPECT_EQ(Ok({"expense", "Card EUR", "Groceries", "1"}),
-            "Added expense: 1.00 EUR from 'Card EUR' (Groceries) on "
+            "Added expense #6: 1.00 EUR from 'Card EUR' (Groceries) on "
             "2026-10-18.\n"
             "Warning: 'Card EUR' goes below zero: -17.00 EUR on 2026-10-18.\n");
+}
+
+// ADR-0022: a refund of an expense (--of) or without a link.
+TEST_F(CliTest, RecordsRefundsAndShowsThemInTheJournal) {
+  AddExampleData();
+  Ok({"income", "Card EUR", "Зарплата", "300", "--date", "2026-10-01"});
+  EXPECT_EQ(Ok({"expense", "Card EUR", "Restaurants", "100", "--date",
+                "2026-10-05", "--comment", "Train ticket"}),
+            "Added expense #2: 100.00 EUR from 'Card EUR' (Restaurants) on "
+            "2026-10-05.\n");
+
+  // A partial refund, to another account in the expense's currency.
+  EXPECT_EQ(Ok({"refund", "--of", "2", "40", "--account", "Cash EUR", "--date",
+                "2026-10-10"}),
+            "Added refund #3 of expense #2: 40.00 EUR to 'Cash EUR' "
+            "(Restaurants) on 2026-10-10.\n");
+  // Without an amount: the rest, to the expense's account. "#2" works too.
+  EXPECT_EQ(Ok({"refund", "--of", "#2"}),
+            "Added refund #4 of expense #2: 60.00 EUR to 'Card EUR' "
+            "(Restaurants) on 2026-10-18.\n");
+  // Without a link: cashback.
+  EXPECT_EQ(
+      Ok({"refund", "Card EUR", "Groceries", "1,5", "--comment", "cashback"}),
+      "Added refund #5: 1.50 EUR to 'Card EUR' (Groceries) on "
+      "2026-10-18.\n");
+
+  EXPECT_EQ(Ok({"journal"}),
+            "#1  2026-10-01  income   Card EUR  Зарплата      300.00 EUR\n"
+            "#2  2026-10-05  expense  Card EUR  Restaurants  -100.00 EUR  "
+            "refunded 100.00 of 100.00  Train ticket\n"
+            "#3  2026-10-10  refund   Cash EUR  Restaurants   +40.00 EUR  "
+            "refund of #2\n"
+            "#4  2026-10-18  refund   Card EUR  Restaurants   +60.00 EUR  "
+            "refund of #2\n"
+            "#5  2026-10-18  refund   Card EUR  Groceries      +1.50 EUR" +
+                std::string(29, ' ') + "cashback\n");
+  EXPECT_EQ(Ok({"balance"}),
+            "Card EUR      261.50 EUR\n"
+            "Cash EUR       40.00 EUR\n"
+            "Наличные USD    0.00 USD\n"
+            "Total EUR     301.50 EUR\n"
+            "Total USD       0.00 USD\n");
+}
+
+// More refunds than the expense is a warning, not an error (ADR-0022).
+TEST_F(CliTest, WarnsWhenRefundsAddUpToMoreThanTheExpense) {
+  AddExampleData();
+  Ok({"expense", "Card EUR", "Restaurants", "100", "--date", "2026-10-05"});
+  Ok({"refund", "--of", "1", "80"});
+
+  EXPECT_EQ(Ok({"refund", "--of", "1", "30"}),
+            "Added refund #3 of expense #1: 30.00 EUR to 'Card EUR' "
+            "(Restaurants) on 2026-10-18.\n"
+            "Warning: the refunds of expense #1 add up to 110.00 EUR, more "
+            "than the expense (100.00 EUR).\n");
+  EXPECT_EQ(Ok({"journal", "--to", "2026-10-05"}),
+            "#1  2026-10-05  expense  Card EUR  Restaurants  -100.00 EUR  "
+            "refunded 110.00 of 100.00, more than spent\n");
+  // Nothing is left to refund, so the amount must be given.
+  EXPECT_EQ(Error({"refund", "--of", "1"}),
+            "error: expense #1 is refunded in full already; give the amount "
+            "to refund more\n");
+}
+
+// Income #1 and expense #2 (100.00 EUR on 2026-10-05) to refund.
+class CliRefundErrorTest : public CliTest {
+ protected:
+  void SetUp() override {
+    AddExampleData();
+    Ok({"income", "Card EUR", "Зарплата", "300", "--date", "2026-10-01"});
+    Ok({"expense", "Card EUR", "Restaurants", "100", "--date", "2026-10-05"});
+  }
+};
+
+TEST_F(CliRefundErrorTest, LinkErrorsSayWhy) {
+  EXPECT_EQ(Error({"refund", "--of", "1"}),
+            "error: operation #1 is not an expense; only expenses can be "
+            "refunded\n");
+  EXPECT_EQ(Error({"refund", "--of", "x1"}),
+            "error: 'x1' is not an operation id: give the number the journal "
+            "shows, e.g. 12 or #12\n");
+  EXPECT_EQ(Error({"refund", "--of", "2", "10", "--account", "Наличные USD"}),
+            "error: the expense is in EUR: its refund goes to an account in "
+            "EUR too\n");
+  EXPECT_EQ(Error({"refund", "--of", "2", "--date", "2026-10-04"}),
+            "error: a refund cannot be dated before its expense "
+            "(2026-10-05)\n");
+}
+
+TEST_F(CliRefundErrorTest, ArgumentErrorsSayWhy) {
+  EXPECT_EQ(Error({"refund", "--of", "2", "10", "20"}),
+            "error: 'refund --of' takes one argument at most: the amount; the "
+            "category is the expense's, the account goes with --account\n");
+  EXPECT_EQ(Error({"refund", "Card EUR", "Groceries"}),
+            "error: 'refund' needs <account> <category> <amount>, or --of "
+            "<id> for a refund of an expense\n");
+  EXPECT_EQ(
+      Error({"refund", "Card EUR", "Groceries", "5", "--account", "Cash EUR"}),
+      "error: --account is for 'refund --of'; without --of, the account "
+      "is the first argument\n");
+}
+
+TEST_F(CliRefundErrorTest, OtherErrorsExitWithOneAndSaveNothing) {
+  for (const std::initializer_list<std::string_view> arguments : {
+           std::initializer_list<std::string_view>{"refund", "--of", "99"},
+           {"refund", "--of", "0"},
+           {"refund", "--of", "2", "-5"},
+           {"refund", "Card EUR", "Зарплата", "5"},  // an income category
+           {"refund", "Card EUR", "Food", "5"},      // a group
+       }) {
+    const RunResult result = Run(arguments);
+    EXPECT_EQ(result.exit_code, kExitError) << result.error;
+    EXPECT_TRUE(result.error.starts_with("error: ")) << result.error;
+  }
+  EXPECT_EQ(Ok({"journal", "--from", "2026-10-06"}), "No operations.\n");
 }
 
 TEST_F(CliTest, AccountsThatMayGoBelowZero) {
@@ -246,7 +362,7 @@ TEST_F(CliTest, AccountsThatMayGoBelowZero) {
   Ok({"account", "set", "Cash EUR", "--below-zero", "allowed"});
   Ok({"account", "archive", "Cash EUR"});
   EXPECT_EQ(Ok({"expense", "Credit card", "Groceries", "50"}),
-            "Added expense: 50.00 EUR from 'Credit card' (Groceries) on "
+            "Added expense #1: 50.00 EUR from 'Credit card' (Groceries) on "
             "2026-10-18.\n");
 
   EXPECT_EQ(Ok({"account", "list"}),
@@ -309,6 +425,7 @@ TEST_F(CliTest, UsageErrorsExitWithTwo) {
            {"rate", "set", "USD", "1"},  // --quote is required
            {"rate", "list", "USD", "EUR"},
            {"rate", "import"},
+           {"refund", "Card", "Food", "5", "extra"},
        }) {
     const RunResult result = Run(arguments);
     EXPECT_EQ(result.exit_code, kExitUsage) << result.error;
@@ -501,6 +618,15 @@ TEST(TextTableTest, AlignsByDisplayWidthNotBytes) {
 
   EXPECT_EQ(table.Render(), "Ab     1.00\nЯщик  10.00\n");
   EXPECT_EQ(commands::DisplayWidth("Ящик"), 4U);
+}
+
+TEST(TextTableTest, LeavesOutColumnsThatAreEmptyInEveryRow) {
+  using Align = commands::TextTable::Align;
+  commands::TextTable table({Align::kLeft, Align::kLeft, Align::kLeft});
+  table.AddRow({"a", "", "x"});
+  table.AddRow({"bb", "", ""});
+
+  EXPECT_EQ(table.Render(), "a   x\nbb\n");
 }
 
 }  // namespace
