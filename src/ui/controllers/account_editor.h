@@ -18,10 +18,10 @@ class QQmlEngine;
 
 namespace mymoney::ui {
 
-// The state behind the account form (ADR-0016): a new account (name and
-// currency) or an existing one (name and archived; the currency never
-// changes). The page calls startNew() or load() when it opens and save() when
-// the user confirms; QML binds to the properties.
+// The state behind the account form (ADR-0016): a new account (name,
+// currency, may go below zero) or an existing one (name, archived, may go
+// below zero; the currency never changes). The page calls startNew() or load()
+// when it opens and save() when the user confirms; QML binds to the properties.
 class AccountEditor : public QObject {
   Q_OBJECT
   QML_ELEMENT
@@ -31,6 +31,9 @@ class AccountEditor : public QObject {
   Q_PROPERTY(QString currencyCode READ currencyCode WRITE setCurrencyCode NOTIFY
                  changed FINAL)
   Q_PROPERTY(bool archived READ archived WRITE setArchived NOTIFY changed FINAL)
+  // The balance may go below zero without a warning (ADR-0021).
+  Q_PROPERTY(bool allowNegative READ allowNegative WRITE setAllowNegative NOTIFY
+                 changed FINAL)
   // The form may be saved: a name, and a currency for a new account. The core
   // checks everything else on save().
   Q_PROPERTY(bool valid READ valid NOTIFY changed FINAL)
@@ -52,6 +55,8 @@ class AccountEditor : public QObject {
   void setCurrencyCode(const QString& code);
   [[nodiscard]] bool archived() const { return archived_; }
   void setArchived(bool archived);
+  [[nodiscard]] bool allowNegative() const { return allow_negative_; }
+  void setAllowNegative(bool allow_negative);
   [[nodiscard]] bool valid() const;
   [[nodiscard]] QString errorText() const { return error_text_; }
 
@@ -80,6 +85,7 @@ class AccountEditor : public QObject {
   QString name_;
   QString currency_code_;
   bool archived_ = false;
+  bool allow_negative_ = false;
   QString error_text_;
 };
 

@@ -5,8 +5,9 @@ import QtQuick.Layouts
 import MyMoney.UI
 
 // The account form (ADR-0016): a new account (name, currency) or an existing
-// one (name, archived - the currency never changes). The state lives in the
-// AccountEditor singleton; this page only binds to it.
+// one (name, archived - the currency never changes); either may be allowed to
+// go below zero (ADR-0021). The state lives in the AccountEditor singleton;
+// this page only binds to it.
 Page {
     id: page
 
@@ -94,6 +95,13 @@ Page {
         Label {
             visible: !AccountEditor.isNew
             text: qsTr("Currency: %1").arg(AccountEditor.currencyCode)
+        }
+
+        // A credit card or a loan: no warning below zero (ADR-0021).
+        Switch {
+            text: qsTr("May go below zero (credit card, loan)")
+            checked: AccountEditor.allowNegative
+            onToggled: AccountEditor.allowNegative = checked
         }
 
         Switch {

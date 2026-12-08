@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include <QObject>
 #include <QString>
@@ -14,14 +16,18 @@
 
 #include "core/account.h"
 #include "core/category.h"
+#include "core/currency_code.h"
 #include "core/error.h"
 #include "core/operation.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/services/balance_service.h"
+#include "core/services/conversion_service.h"
 #include "core/services/operation_service.h"
 #include "core/strong_id.h"
+#include "core/transfer_amounts.h"
 
 class QJSEngine;
 class QQmlEngine;
@@ -43,10 +49,21 @@ class OperationEditor : public QObject {
   Q_PROPERTY(QString type READ type WRITE setType NOTIFY changed FINAL)
   Q_PROPERTY(QString amountText READ amountText WRITE setAmountText NOTIFY
                  changed FINAL)
-  // For a transfer between currencies: the amount the target receives.
+  // For a transfer between currencies (needsAmountIn) three linked fields
+  // (ADR-0021): the amount, the amount the target receives and the rate; the
+  // two edited last are kept, the third is calculated. The rate reads
+  // "1 <currencyCode> = rate <toCurrencyCode>", or the other way round if
+  // rateInverted; it starts as the market rate on the operation's date.
   Q_PROPERTY(QString amountInText READ amountInText WRITE setAmountInText NOTIFY
                  changed FINAL)
   Q_PROPERTY(bool needsAmountIn READ needsAmountIn NOTIFY changed FINAL)
+  Q_PROPERTY(
+      QString rateText READ rateText WRITE setRateText NOTIFY changed FINAL)
+  Q_PROPERTY(bool rateInverted READ rateInverted NOTIFY changed FINAL)
+  // "amount", "amountIn", "rate" or "" (none is calculated).
+  Q_PROPERTY(QString calculatedField READ calculatedField NOTIFY changed FINAL)
+  // The rate shown is the market rate (not typed, not calculated).
+  Q_PROPERTY(bool isMarketRate READ isMarketRate NOTIFY changed FINAL)
   // The account (for a transfer: the source); -1 and empty texts if none.
   Q_PROPERTY(qint64 accountId READ accountId NOTIFY changed FINAL)
   Q_PROPERTY(QString accountName READ accountName NOTIFY changed FINAL)
@@ -75,6 +92,9 @@ class OperationEditor : public QObject {
   Q_PROPERTY(bool valid READ valid NOTIFY changed FINAL)
   // Empty unless the last save() failed.
   Q_PROPERTY(QString errorText READ errorText NOTIFY changed FINAL)
+  // Empty unless the last save() or deleteOperation() stopped because an
+  // account would go below zero (ADR-0021): one line per account.
+  Q_PROPERTY(QString warningText READ warningText NOTIFY changed FINAL)
   // An existing operation is edited (ADR-0019): its type is fixed, and it
   // can be deleted.
   Q_PROPERTY(bool isEditing READ isEditing NOTIFY changed FINAL)
@@ -87,14 +107,20 @@ class OperationEditor : public QObject {
 
   using TodayFunction = std::function<std::chrono::year_month_day()>;
 
-  // The repositories and the service are not owned and must outlive the
-  // editor. `today` gives the current date (injected so tests are
-  // repeatable).
-  OperationEditor(core::AccountRepository* accounts,
-                  core::CategoryRepository* categories,
-                  core::CurrencyRepository* currencies,
-                  core::OperationRepository* operations,
-                  core::OperationService* service, TodayFunction today,
+  // The repositories and services the editor uses; not owned, they must
+  // outlive it.
+  struct Services {
+    core::AccountRepository* accounts;
+    core::CategoryRepository* categories;
+    core::CurrencyRepository* currencies;
+    core::OperationRepository* operations;
+    core::OperationService* operation_service;
+    core::BalanceService* balance_service;
+    core::ConversionService* conversion_service;
+  };
+
+  // `today` gives the current date (injected so tests are repeatable).
+  OperationEditor(const Services& services, TodayFunction today,
                   QObject* parent = nullptr);
 
   // For the QML engine (see SingletonInstance).
@@ -106,11 +132,20 @@ class OperationEditor : public QObject {
   // category is cleared and the recent categories follow the new type.
   // Unknown texts are ignored.
   void setType(const QString& type);
-  [[nodiscard]] QString amountText() const { return amount_text_; }
+  [[nodiscard]] QString amountText() const;
   void setAmountText(const QString& text);
-  [[nodiscard]] QString amountInText() const { return amount_in_text_; }
+  [[nodiscard]] QString amountInText() const;
   void setAmountInText(const QString& text);
   [[nodiscard]] bool needsAmountIn() const;
+  [[nodiscard]] QString rateText() const;
+  void setRateText(const QString& text);
+  [[nodiscard]] bool rateInverted() const {
+    return linked_.has_value() && linked_->rate_inverted();
+  }
+  [[nodiscard]] QString calculatedField() const;
+  [[nodiscard]] bool isMarketRate() const {
+    return linked_.has_value() && linked_->IsMarketRate();
+  }
   [[nodiscard]] qint64 accountId() const;
   [[nodiscard]] QString accountName() const;
   [[nodiscard]] QString currencyCode() const;
@@ -132,6 +167,7 @@ class OperationEditor : public QObject {
   void setComment(const QString& comment);
   [[nodiscard]] bool valid() const;
   [[nodiscard]] QString errorText() const { return error_text_; }
+  [[nodiscard]] QString warningText() const { return warning_text_; }
   [[nodiscard]] QString savedText() const { return saved_text_; }
   [[nodiscard]] bool isEditing() const { return operation_id_.has_value(); }
 
@@ -150,12 +186,17 @@ class OperationEditor : public QObject {
   // From the calendar, as numbers (month 1..12): a JavaScript Date would be a
   // time in a time zone. An invalid date is ignored.
   Q_INVOKABLE void setDate(int year, int month, int day);
+  // Shows the rate the other way round; the amounts stay.
+  Q_INVOKABLE void flipRate();
   // Posts the operation, or updates the one being edited. True, savedText
-  // and saved() on success; false and errorText otherwise.
-  Q_INVOKABLE bool save();
+  // and saved() on success; false and errorText otherwise. Unless
+  // `confirmed`, it first checks the balances (ADR-0021): if an account
+  // would go below zero, it saves nothing and returns false with
+  // warningText, and the form asks the user to confirm.
+  Q_INVOKABLE bool save(bool confirmed = false);
   // Deletes the operation being edited. True, savedText and saved() on
-  // success; false and errorText otherwise.
-  Q_INVOKABLE bool deleteOperation();
+  // success; false and errorText otherwise. The balance check as in save().
+  Q_INVOKABLE bool deleteOperation(bool confirmed = false);
 
  signals:
   void changed();
@@ -181,20 +222,30 @@ class OperationEditor : public QObject {
   // otherwise the first other active account.
   void FillToAccount();
   void LoadRecentCategories();
+  // Creates, keeps or drops the linked fields after the accounts or the type
+  // changed, and fetches the market rate for the date.
+  void UpdateLinkedFields();
   [[nodiscard]] core::Result<core::OperationDraft> BuildDraft() const;
   // The amount of a stored operation for a message, e.g. "12.50 EUR".
   [[nodiscard]] QString AmountText(const core::Operation& operation) const;
+  [[nodiscard]] QString WarningText(
+      const std::vector<core::BalanceWarning>& warnings) const;
+  // Sets warningText if `warnings` holds any, errorText if the check failed;
+  // true if the change may go ahead without asking.
+  bool AcceptWarnings(
+      const core::Result<std::vector<core::BalanceWarning>>& warnings);
 
-  core::AccountRepository* accounts_;
-  core::CategoryRepository* categories_;
-  core::CurrencyRepository* currencies_;
-  core::OperationRepository* operations_;
-  core::OperationService* service_;
+  Services services_;
   TodayFunction today_;
 
   core::OperationType type_ = core::OperationType::kExpense;
+  // The amount when the fields are not linked.
   QString amount_text_;
-  QString amount_in_text_;
+  // The linked fields of a transfer between currencies, and their currencies
+  // (source, target).
+  std::optional<core::TransferAmounts> linked_;
+  std::optional<std::pair<core::CurrencyCode, core::CurrencyCode>>
+      linked_currencies_;
   std::optional<ChosenAccount> account_;
   std::optional<ChosenAccount> to_account_;
   std::optional<core::Category> category_;
@@ -204,6 +255,7 @@ class OperationEditor : public QObject {
   std::optional<core::OperationId> operation_id_;  // the one being edited
   QString comment_;
   QString error_text_;
+  QString warning_text_;
   QString saved_text_;
 };
 

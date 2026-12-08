@@ -84,6 +84,8 @@ Page {
                 onClicked: {
                     if (OperationEditor.save())
                         page.StackView.view.pop();
+                    else if (OperationEditor.warningText !== "")
+                        confirmBelowZero.ask(false);
                 }
             }
         }
@@ -132,6 +134,8 @@ Page {
                     placeholderText: qsTr("Amount")
                     font.pixelSize: 24
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    // Calculated from the other two fields (ADR-0021).
+                    font.italic: OperationEditor.calculatedField === "amount"
                     text: OperationEditor.amountText
                     onTextEdited: OperationEditor.amountText = text
                 }
@@ -140,7 +144,8 @@ Page {
                 }
             }
 
-            // Only between accounts in different currencies (ADR-0006).
+            // Only between accounts in different currencies (ADR-0006): the
+            // amount received and the rate, linked with the amount (ADR-0021).
             RowLayout {
                 visible: OperationEditor.needsAmountIn
                 Layout.fillWidth: true
@@ -149,12 +154,48 @@ Page {
                     Layout.fillWidth: true
                     placeholderText: qsTr("Amount received")
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    font.italic: OperationEditor.calculatedField === "amountIn"
                     text: OperationEditor.amountInText
                     onTextEdited: OperationEditor.amountInText = text
                 }
                 Label {
                     text: OperationEditor.toCurrencyCode
                 }
+            }
+
+            RowLayout {
+                visible: OperationEditor.needsAmountIn
+                Layout.fillWidth: true
+
+                // "1 EUR =", or "1 USD =" when flipped.
+                Label {
+                    text: "1 %1 =".arg(OperationEditor.rateInverted ? OperationEditor.toCurrencyCode : OperationEditor.currencyCode)
+                }
+                TextField {
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Rate")
+                    inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    font.italic: OperationEditor.calculatedField === "rate" || OperationEditor.isMarketRate
+                    text: OperationEditor.rateText
+                    onTextEdited: OperationEditor.rateText = text
+                }
+                Label {
+                    text: OperationEditor.rateInverted ? OperationEditor.currencyCode : OperationEditor.toCurrencyCode
+                }
+                // No focus: the keyboard stays open in the field being typed.
+                ToolButton {
+                    text: "⇄"
+                    focusPolicy: Qt.NoFocus
+                    onClicked: OperationEditor.flipRate()
+                }
+            }
+
+            Label {
+                visible: OperationEditor.needsAmountIn && OperationEditor.isMarketRate
+                Layout.fillWidth: true
+                opacity: 0.7
+                font.pixelSize: 12
+                text: qsTr("Market rate on this date")
             }
 
             PickerRow {
@@ -266,6 +307,43 @@ Page {
 
         onAccepted: {
             if (OperationEditor.deleteOperation())
+                page.StackView.view.pop();
+            else if (OperationEditor.warningText !== "")
+                confirmBelowZero.ask(true);
+        }
+    }
+
+    // An account would go below zero (ADR-0021): a warning, not an error.
+    Dialog {
+        id: confirmBelowZero
+
+        // Asked before deleting, not saving.
+        property bool deleting: false
+
+        function ask(deleting: bool) {
+            confirmBelowZero.deleting = deleting;
+            open();
+        }
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(page.width - 32, 400)
+        modal: true
+        // The Android back rules as for confirmDelete.
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnReleaseOutside
+        title: deleting ? qsTr("Delete anyway?") : qsTr("Save anyway?")
+        standardButtons: Dialog.Yes | Dialog.No
+
+        Label {
+            width: confirmBelowZero.availableWidth
+            wrapMode: Text.Wrap
+            text: OperationEditor.warningText
+        }
+
+        onAccepted: {
+            const done = deleting ? OperationEditor.deleteOperation(true) : OperationEditor.save(true);
+            if (done)
                 page.StackView.view.pop();
         }
     }

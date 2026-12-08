@@ -75,6 +75,10 @@ class CurrencyRatesModel : public QAbstractListModel {
   void loaded();
 
  private:
+  // cppcoreguidelines-pro-type-member-init reports `code` and `source` as
+  // uninitialized in translation units that never create a Row: a false
+  // positive - CurrencyCode has no default constructor, so neither has Row.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
   struct Row {
     core::CurrencyCode code;
     core::RateSource source;

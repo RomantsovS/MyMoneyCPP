@@ -101,6 +101,26 @@ TEST_F(AccountEditorTest, RenamesAndArchivesAnExistingAccount) {
   EXPECT_FALSE(services_.accounts()->Get(card.id)->archived);
 }
 
+TEST_F(AccountEditorTest, SetsWhetherAnAccountMayGoBelowZero) {
+  editor_.startNew();
+  editor_.setName(u"Credit card"_s);
+  editor_.setCurrencyCode(u"EUR"_s);
+  editor_.setAllowNegative(true);
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  const core::Account card =
+      services_.accounts()->GetByName("Credit card").value();
+  EXPECT_TRUE(card.allow_negative);
+
+  ASSERT_TRUE(editor_.load(card.id.value()));
+  EXPECT_TRUE(editor_.allowNegative());
+  editor_.setAllowNegative(false);
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  EXPECT_FALSE(services_.accounts()->Get(card.id)->allow_negative);
+
+  editor_.startNew();
+  EXPECT_FALSE(editor_.allowNegative());
+}
+
 TEST_F(AccountEditorTest, LoadingAnUnknownAccountFails) {
   EXPECT_FALSE(editor_.load(999));
   EXPECT_FALSE(editor_.errorText().isEmpty());

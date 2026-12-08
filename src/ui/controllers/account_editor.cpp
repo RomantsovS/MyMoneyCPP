@@ -54,6 +54,13 @@ void AccountEditor::setArchived(bool archived) {
   }
 }
 
+void AccountEditor::setAllowNegative(bool allow_negative) {
+  if (allow_negative != allow_negative_) {
+    allow_negative_ = allow_negative;
+    emit changed();
+  }
+}
+
 bool AccountEditor::valid() const {
   return !name_.trimmed().isEmpty() &&
          (account_.has_value() || !currency_code_.isEmpty());
@@ -64,6 +71,7 @@ void AccountEditor::startNew() {
   name_.clear();
   currency_code_.clear();
   archived_ = false;
+  allow_negative_ = false;
   error_text_.clear();
   emit changed();
 }
@@ -80,6 +88,7 @@ bool AccountEditor::load(qint64 account_id) {
   name_ = QString::fromStdString(account->name);
   currency_code_ = QString::fromUtf8(account->currency.code());
   archived_ = account->archived;
+  allow_negative_ = account->allow_negative;
   account_ = std::move(*account);
   emit changed();
   return true;
@@ -105,15 +114,18 @@ bool AccountEditor::save() {
 core::Result<core::Account> AccountEditor::SaveNew(const QString& name) {
   return core::CurrencyCode::Parse(currency_code_.toStdString())
       .and_then([&](core::CurrencyCode currency) {
-        return service_->Create(
-            {.name = name.toStdString(), .currency = currency});
+        return service_->Create({
+            .name = name.toStdString(),
+            .currency = currency,
+            .allow_negative = allow_negative_,
+        });
       });
 }
 
 core::Result<core::Account> AccountEditor::SaveExisting(
     const core::Account& stored, const QString& name) {
-  // Two steps, not one transaction: if archiving fails, the new name stays -
-  // the form shows the error and the user can try again.
+  // Separate steps, not one transaction: if a later step fails, the earlier
+  // ones stay - the form shows the error and the user can try again.
   return service_->Rename(stored.id, name.toStdString())
       .and_then([&](core::Account account) -> core::Result<core::Account> {
         if (archived_ == account.archived) {
@@ -125,6 +137,18 @@ core::Result<core::Account> AccountEditor::SaveExisting(
           return std::unexpected(status.error());
         }
         account.archived = archived_;
+        return account;
+      })
+      .and_then([&](core::Account account) -> core::Result<core::Account> {
+        if (allow_negative_ == account.allow_negative) {
+          return account;
+        }
+        const core::Status status =
+            service_->SetAllowNegative(account.id, allow_negative_);
+        if (!status) {
+          return std::unexpected(status.error());
+        }
+        account.allow_negative = allow_negative_;
         return account;
       });
 }

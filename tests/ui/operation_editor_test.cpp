@@ -1,6 +1,8 @@
 #include "ui/controllers/operation_editor.h"
 
 #include <optional>
+#include <string>
+#include <utility>
 
 #include <QSignalSpy>
 #include <QString>
@@ -11,6 +13,7 @@
 
 #include "core/account.h"
 #include "core/category.h"
+#include "core/currency_code.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/test_util.h"
@@ -43,6 +46,29 @@ class OperationEditorTest : public UiTest {
         .minor_units();
   }
 
+  // An account that may go below zero (ADR-0021): saving from it never
+  // stops for a warning.
+  core::Account AddCreditAccount(std::string name,
+                                 core::CurrencyCode currency) {
+    core::Account account = AddAccount(std::move(name), currency);
+    EXPECT_TRUE(
+        services_.account_service()->SetAllowNegative(account.id, true));
+    account.allow_negative = true;
+    return account;
+  }
+
+  // The rate of USD on 2026-10-20: 1 USD = 0.92 EUR, so 1 EUR = 1.08696 USD
+  // (6 significant digits).
+  void AddUsdRate() {
+    ASSERT_TRUE(services_.rate_service()->SetManualRate({
+        .currency = kUsd,
+        .quote = kEur,
+        .date = Date(2026, 10, 20),
+        .units = 1,
+        .value = 92'000'000,
+    }));
+  }
+
   // An expense entered outside the editor, e.g. with the CLI.
   void PostExpense(const core::Account& account,
                    const core::Category& category) {
@@ -53,9 +79,16 @@ class OperationEditorTest : public UiTest {
   }
 
   OperationEditor editor_{
-      services_.accounts(),          services_.categories(),
-      services_.currencies(),        services_.operations(),
-      services_.operation_service(), [] { return Date(2026, 10, 25); }};
+      {
+          .accounts = services_.accounts(),
+          .categories = services_.categories(),
+          .currencies = services_.currencies(),
+          .operations = services_.operations(),
+          .operation_service = services_.operation_service(),
+          .balance_service = services_.balance_service(),
+          .conversion_service = services_.conversion_service(),
+      },
+      [] { return Date(2026, 10, 25); }};
   QSignalSpy saved_{&editor_, &OperationEditor::saved};
 };
 
@@ -76,7 +109,7 @@ TEST_F(OperationEditorTest, WithoutHistoryStartsWithTheFirstActiveAccount) {
 }
 
 TEST_F(OperationEditorTest, AddsAnExpense) {
-  const core::Account card = AddAccount("Card", kEur);
+  const core::Account card = AddCreditAccount("Card", kEur);
   const core::Category food = AddCategory("Food", CategoryKind::kExpense);
   editor_.startNew();
 
@@ -169,7 +202,7 @@ TEST_F(OperationEditorTest, RejectsAmountsThatAreNotPositiveNumbers) {
 }
 
 TEST_F(OperationEditorTest, TransferInOneCurrency) {
-  const core::Account card = AddAccount("Card", kEur);
+  const core::Account card = AddCreditAccount("Card", kEur);
   const core::Account cash = AddAccount("Cash", kEur);
   editor_.startNew();
 
@@ -186,7 +219,7 @@ TEST_F(OperationEditorTest, TransferInOneCurrency) {
 }
 
 TEST_F(OperationEditorTest, TransferBetweenCurrenciesNeedsTheAmountReceived) {
-  const core::Account card = AddAccount("Card", kEur);
+  const core::Account card = AddCreditAccount("Card", kEur);
   const core::Account dollars = AddAccount("Dollars", kUsd);
   editor_.startNew();
   editor_.setType(u"transfer"_s);
@@ -200,6 +233,87 @@ TEST_F(OperationEditorTest, TransferBetweenCurrenciesNeedsTheAmountReceived) {
 
   EXPECT_EQ(Balance(card), -10000);
   EXPECT_EQ(Balance(dollars), 10850);
+}
+
+// The amount, the amount received and the rate are linked (ADR-0021): the two
+// edited last are kept, the third is calculated.
+TEST_F(OperationEditorTest, LinksTheAmountsAndTheRate) {
+  const core::Account card = AddCreditAccount("Card", kEur);
+  const core::Account dollars = AddAccount("Dollars", kUsd);
+  editor_.startNew();
+  editor_.setType(u"transfer"_s);
+  ASSERT_TRUE(editor_.needsAmountIn());
+  EXPECT_EQ(editor_.rateText(), u""_s);  // no rates stored: no market rate
+  EXPECT_FALSE(editor_.isMarketRate());
+
+  editor_.setAmountText(u"100"_s);
+  editor_.setRateText(u"1,085"_s);
+  EXPECT_EQ(editor_.amountInText(), u"108.50"_s);
+  EXPECT_EQ(editor_.calculatedField(), u"amountIn"_s);
+  EXPECT_TRUE(editor_.valid());
+
+  // Flipping shows the inverse rate; the amounts stay.
+  editor_.flipRate();
+  EXPECT_TRUE(editor_.rateInverted());
+  EXPECT_EQ(editor_.rateText(), u"0.921659"_s);
+  EXPECT_EQ(editor_.amountInText(), u"108.50"_s);
+
+  // Now the rate and the amount received are the two edited last.
+  editor_.setAmountInText(u"110"_s);
+  EXPECT_EQ(editor_.calculatedField(), u"amount"_s);
+  EXPECT_EQ(editor_.amountText(), u"101.38"_s);  // 110 / 1.085, rounded
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+
+  EXPECT_EQ(Balance(card), -10138);
+  EXPECT_EQ(Balance(dollars), 11000);
+}
+
+TEST_F(OperationEditorTest, StartsWithTheMarketRateOfTheDate) {
+  AddAccount("Card", kEur);
+  AddAccount("Dollars", kUsd);
+  AddUsdRate();
+  editor_.startNew();
+  editor_.setType(u"transfer"_s);
+
+  EXPECT_EQ(editor_.rateText(), u"1.08696"_s);
+  EXPECT_TRUE(editor_.isMarketRate());
+  EXPECT_FALSE(editor_.rateInverted());
+  editor_.setAmountText(u"100"_s);
+  EXPECT_EQ(editor_.amountInText(), u"108.70"_s);  // 108.696, rounded
+  EXPECT_EQ(editor_.calculatedField(), u"amountIn"_s);
+
+  // No rate on or before this date: nothing to calculate with.
+  editor_.setDate(2026, 10, 1);
+  EXPECT_EQ(editor_.rateText(), u""_s);
+  EXPECT_EQ(editor_.amountInText(), u""_s);
+  EXPECT_FALSE(editor_.valid());
+  editor_.setToday();
+  EXPECT_EQ(editor_.amountInText(), u"108.70"_s);
+}
+
+TEST_F(OperationEditorTest, OneCurrencyAgainKeepsTheAmountShown) {
+  AddAccount("Card", kEur);
+  const core::Account cash = AddAccount("Cash", kEur);
+  const core::Account dollars = AddAccount("Dollars", kUsd);
+  editor_.startNew();
+  editor_.setType(u"transfer"_s);
+  editor_.chooseToAccount(dollars.id.value());
+  editor_.setAmountInText(u"108.50"_s);
+  editor_.setRateText(u"1.085"_s);
+  ASSERT_EQ(editor_.amountText(), u"100.00"_s);  // calculated
+
+  editor_.chooseToAccount(cash.id.value());
+  EXPECT_FALSE(editor_.needsAmountIn());
+  EXPECT_EQ(editor_.amountText(), u"100.00"_s);
+  EXPECT_EQ(editor_.rateText(), u""_s);
+  EXPECT_EQ(editor_.calculatedField(), u""_s);
+  EXPECT_TRUE(editor_.valid());
+
+  // Back to another currency: a typed amount stays, the rest starts again.
+  editor_.setAmountText(u"50"_s);
+  editor_.chooseToAccount(dollars.id.value());
+  EXPECT_EQ(editor_.amountText(), u"50"_s);
+  EXPECT_EQ(editor_.amountInText(), u""_s);
 }
 
 TEST_F(OperationEditorTest, ATransferNeedsTwoDifferentAccounts) {
@@ -277,7 +391,7 @@ TEST_F(OperationEditorTest, LoadsAnOperationForEditing) {
 }
 
 TEST_F(OperationEditorTest, SavesChangesInPlace) {
-  const core::Account card = AddAccount("Card", kEur);
+  const core::Account card = AddCreditAccount("Card", kEur);
   const core::Category food = AddCategory("Food", CategoryKind::kExpense);
   PostExpense(card, food);  // 1.00 EUR
   const core::Operation stored =
@@ -311,6 +425,90 @@ TEST_F(OperationEditorTest, EditsATransferBetweenCurrencies) {
   ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
 
   EXPECT_EQ(Balance(dollars), 10900);
+}
+
+TEST_F(OperationEditorTest, EditingATransferKeepsBothAmounts) {
+  const core::Account card = AddAccount("Card", kEur);
+  const core::Account dollars = AddAccount("Dollars", kUsd);
+  AddUsdRate();
+  const core::Operation stored =
+      services_.operation_service()
+          ->Post(core::OperationDraft::Transfer(Date(2026, 10, 20), card.id,
+                                                Eur(10000), dollars.id,
+                                                core::test::Usd(10850), "")
+                     .value())
+          .value();
+
+  ASSERT_TRUE(editor_.load(stored.id.value()));
+
+  // The rate of the stored amounts, not the market rate.
+  EXPECT_EQ(editor_.amountText(), u"100.00"_s);
+  EXPECT_EQ(editor_.amountInText(), u"108.50"_s);
+  EXPECT_EQ(editor_.rateText(), u"1.085"_s);
+  EXPECT_EQ(editor_.calculatedField(), u"rate"_s);
+  EXPECT_FALSE(editor_.isMarketRate());
+}
+
+// --- The balance check (ADR-0021)
+
+TEST_F(OperationEditorTest, AsksBeforeSavingBelowZero) {
+  const core::Account card = AddAccount("Card", kEur);
+  const core::Category food = AddCategory("Food", CategoryKind::kExpense);
+  editor_.startNew();
+  editor_.setAmountText(u"12.50"_s);
+  editor_.chooseCategory(food.id.value());
+
+  EXPECT_FALSE(editor_.save());
+  EXPECT_EQ(editor_.warningText(),
+            u"Card goes below zero: -12.50 EUR on 10/25/26."_s);
+  EXPECT_EQ(editor_.errorText(), u""_s);
+  EXPECT_EQ(saved_.count(), 0);
+  EXPECT_EQ(Balance(card), 0);  // nothing saved
+
+  ASSERT_TRUE(editor_.save(/*confirmed=*/true))
+      << editor_.errorText().toStdString();
+  EXPECT_EQ(editor_.warningText(), u""_s);
+  EXPECT_EQ(saved_.count(), 1);
+  EXPECT_EQ(Balance(card), -1250);
+}
+
+TEST_F(OperationEditorTest, AnAccountThatMayGoBelowZeroSavesAtOnce) {
+  const core::Account card = AddCreditAccount("Card", kEur);
+  const core::Category food = AddCategory("Food", CategoryKind::kExpense);
+  editor_.startNew();
+  editor_.setAmountText(u"12.50"_s);
+  editor_.chooseCategory(food.id.value());
+
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  EXPECT_EQ(editor_.warningText(), u""_s);
+  EXPECT_EQ(Balance(card), -1250);
+}
+
+TEST_F(OperationEditorTest, AsksBeforeDeletingBelowZero) {
+  const core::Account card = AddAccount("Card", kEur);
+  const core::Category salary = AddCategory("Salary", CategoryKind::kIncome);
+  const core::Category food = AddCategory("Food", CategoryKind::kExpense);
+  const core::Operation income =
+      services_.operation_service()
+          ->Post(core::OperationDraft::Income(Date(2026, 10, 20), card.id,
+                                              salary.id, Eur(10000), "")
+                     .value())
+          .value();
+  ASSERT_TRUE(services_.operation_service()->Post(
+      core::OperationDraft::Expense(Date(2026, 10, 22), card.id, food.id,
+                                    Eur(6000), "")
+          .value()));
+  ASSERT_TRUE(editor_.load(income.id.value()));
+
+  EXPECT_FALSE(editor_.deleteOperation());
+  EXPECT_EQ(editor_.warningText(),
+            u"Card goes below zero: -60.00 EUR on 10/22/26."_s);
+  EXPECT_TRUE(editor_.isEditing());
+  EXPECT_EQ(Balance(card), 4000);
+
+  ASSERT_TRUE(editor_.deleteOperation(/*confirmed=*/true))
+      << editor_.errorText().toStdString();
+  EXPECT_EQ(Balance(card), -6000);
 }
 
 TEST_F(OperationEditorTest, DeletesAnOperation) {

@@ -125,10 +125,17 @@ int main(int argc, char* argv[]) {
   JournalModel journal(services.accounts(), services.categories(),
                        services.currencies(), services.operations(),
                        mymoney::ui::LocalToday);
-  OperationEditor operation_editor(services.accounts(), services.categories(),
-                                   services.currencies(), services.operations(),
-                                   services.operation_service(),
-                                   mymoney::ui::LocalToday);
+  OperationEditor operation_editor(
+      {
+          .accounts = services.accounts(),
+          .categories = services.categories(),
+          .currencies = services.currencies(),
+          .operations = services.operations(),
+          .operation_service = services.operation_service(),
+          .balance_service = services.balance_service(),
+          .conversion_service = services.conversion_service(),
+      },
+      mymoney::ui::LocalToday);
   account_list.reload();
   currency_list.reload();
   currency_rates.reload();
