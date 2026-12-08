@@ -461,4 +461,35 @@ core::Result<core::LowestBalance> SqliteOperationRepository::FindLowestBalance(
       });
 }
 
+core::Result<std::vector<core::RefundedTotal>>
+SqliteOperationRepository::SumRefunds(
+    const std::vector<core::OperationId>& expense_ids) {
+  if (expense_ids.empty()) {
+    return std::vector<core::RefundedTotal>{};
+  }
+  // The ids go in as one JSON array, "[3,7,12]": json_each() turns it into
+  // rows, so one prepared statement takes a list of any length.
+  std::string ids = "[";
+  for (const core::OperationId id : expense_ids) {
+    if (ids.size() > 1) {
+      ids += ',';
+    }
+    ids += std::to_string(id.value());
+  }
+  ids += ']';
+  return internal::QueryAll<core::RefundedTotal>(
+      *db_,
+      "SELECT o.refund_of, SUM(m.amount_minor) "
+      "FROM operation o JOIN movement m ON m.operation_id = o.id "
+      "WHERE o.refund_of IN (SELECT value FROM json_each(?1)) "
+      "GROUP BY o.refund_of ORDER BY o.refund_of",
+      [](const sqlite::Statement& row) -> core::Result<core::RefundedTotal> {
+        return core::RefundedTotal{
+            .expense_id = core::OperationId(row.Column<std::int64_t>(0)),
+            .minor_units = row.Column<std::int64_t>(1),
+        };
+      },
+      ids);
+}
+
 }  // namespace mymoney::storage

@@ -16,6 +16,7 @@
 #include "core/services/balance_service.h"
 #include "core/services/category_service.h"
 #include "core/services/operation_service.h"
+#include "core/services/refund_service.h"
 #include "core/strong_id.h"
 #include "core/test_util.h"
 
@@ -65,6 +66,7 @@ class ServicesTestBase : public ::testing::Test {
   CategoryService category_service_{&categories_};
   OperationService operation_service_{&accounts_, &categories_, &operations_};
   BalanceService balance_service_{&accounts_, &operations_};
+  RefundService refund_service_{&operations_};
 };
 
 }  // namespace mymoney::core::test

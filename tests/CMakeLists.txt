@@ -19,6 +19,7 @@ add_executable(mymoney_core_tests
   core/rate_feed_test.cpp
   core/rate_ratio_test.cpp
   core/rate_update_service_test.cpp
+  core/refund_service_test.cpp
   core/transfer_amounts_test.cpp
   core/version_test.cpp
 

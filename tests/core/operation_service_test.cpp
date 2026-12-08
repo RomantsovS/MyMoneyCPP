@@ -254,6 +254,8 @@ class MockOperationRepository : public OperationRepository {
               (AccountId account_id, std::chrono::year_month_day from,
                std::optional<std::chrono::year_month_day> before),
               (override));
+  MOCK_METHOD(Result<std::vector<RefundedTotal>>, SumRefunds,
+              (const std::vector<OperationId>& expense_ids), (override));
 };
 
 // --- Refunds (ADR-0022)

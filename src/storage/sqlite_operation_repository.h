@@ -47,6 +47,9 @@ class SqliteOperationRepository final : public core::OperationRepository {
       core::AccountId account_id, std::chrono::year_month_day from,
       std::optional<std::chrono::year_month_day> before) override;
 
+  core::Result<std::vector<core::RefundedTotal>> SumRefunds(
+      const std::vector<core::OperationId>& expense_ids) override;
+
  private:
   sqlite::Database* db_;
 };

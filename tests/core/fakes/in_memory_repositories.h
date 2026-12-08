@@ -502,6 +502,23 @@ class InMemoryOperationRepository final : public OperationRepository {
     return lowest;
   }
 
+  Result<std::vector<RefundedTotal>> SumRefunds(
+      const std::vector<OperationId>& expense_ids) override {
+    std::map<OperationId, std::int64_t> totals;  // ordered by id
+    for (const Operation& operation : operations_) {
+      const std::optional<OperationId> expense = operation.draft.refund_of();
+      if (expense.has_value() && std::ranges::contains(expense_ids, *expense)) {
+        totals[*expense] +=
+            operation.draft.movements().front().amount.minor_units();
+      }
+    }
+    std::vector<RefundedTotal> result;
+    for (const auto& [expense_id, minor_units] : totals) {
+      result.push_back({.expense_id = expense_id, .minor_units = minor_units});
+    }
+    return result;
+  }
+
   // Fake-only: how many operations are stored.
   [[nodiscard]] std::size_t size() const { return operations_.size(); }
 

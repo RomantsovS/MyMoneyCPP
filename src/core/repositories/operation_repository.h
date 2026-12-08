@@ -47,6 +47,15 @@ struct LowestBalance {
   friend bool operator==(const LowestBalance&, const LowestBalance&) = default;
 };
 
+// The refunds of one expense added up (ADR-0022), in minor units of its
+// currency (a refund has the currency of its expense).
+struct RefundedTotal {
+  OperationId expense_id;
+  std::int64_t minor_units;
+
+  friend bool operator==(const RefundedTotal&, const RefundedTotal&) = default;
+};
+
 // Storage of operations and their movements. Implemented with SQLite in M2.
 // Validation is the job of OperationService; a repository only stores.
 class OperationRepository {
@@ -105,6 +114,12 @@ class OperationRepository {
   [[nodiscard]] virtual Result<LowestBalance> FindLowestBalance(
       AccountId account_id, std::chrono::year_month_day from,
       std::optional<std::chrono::year_month_day> before) = 0;
+
+  // The refunded total of each of these expenses that has refunds, ordered
+  // by expense id; expenses without refunds are left out. One query for a
+  // whole journal page (ADR-0022).
+  [[nodiscard]] virtual Result<std::vector<RefundedTotal>> SumRefunds(
+      const std::vector<OperationId>& expense_ids) = 0;
 };
 
 }  // namespace mymoney::core

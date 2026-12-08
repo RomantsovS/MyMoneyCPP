@@ -519,6 +519,41 @@ TYPED_TEST(RepositoryContractTest, ListsTheRefundsOfAnExpense) {
             (std::vector<Operation>{first, second}));
 }
 
+TYPED_TEST(RepositoryContractTest, SumsTheRefundsOfEachExpense) {
+  const Account cash = this->AddAccount("Cash EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  auto& operations = this->repos_.operations;
+  const auto add = [&](const Result<OperationDraft>& draft) {
+    return operations.Add(draft.value()).value();
+  };
+  const auto expense = [&](std::int64_t cents) {
+    return add(OperationDraft::Expense(Date(2026, 10, 1), cash.id, food.id,
+                                       Eur(cents), ""));
+  };
+  const auto refund = [&](std::int64_t cents, OperationId of) {
+    add(OperationDraft::Refund(Date(2026, 10, 8), cash.id, food.id, Eur(cents),
+                               "", of));
+  };
+  const Operation ticket = expense(10000);
+  const Operation hotel = expense(50000);
+  const Operation lunch = expense(1200);  // no refunds
+  const Operation shoes = expense(8000);  // refunds, but not asked for
+  refund(4000, hotel.id);
+  refund(5000, ticket.id);
+  refund(2500, hotel.id);
+  refund(8000, shoes.id);
+  // A refund without a link counts for no expense.
+  add(OperationDraft::Refund(Date(2026, 10, 8), cash.id, food.id, Eur(100), "",
+                             std::nullopt));
+
+  EXPECT_EQ(operations.SumRefunds({hotel.id, lunch.id, ticket.id}),
+            (std::vector<RefundedTotal>{
+                {.expense_id = ticket.id, .minor_units = 5000},
+                {.expense_id = hotel.id, .minor_units = 6500},
+            }));
+  EXPECT_EQ(operations.SumRefunds({}), std::vector<RefundedTotal>{});
+}
+
 TYPED_TEST(RepositoryContractTest, StorageRefusesDeletingAnExpenseWithRefunds) {
   const Account cash = this->AddAccount("Cash EUR");
   const Category food = this->AddCategory("Food", CategoryKind::kExpense);

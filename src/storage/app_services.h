@@ -16,6 +16,7 @@
 #include "core/services/operation_service.h"
 #include "core/services/rate_service.h"
 #include "core/services/rate_update_service.h"
+#include "core/services/refund_service.h"
 #include "storage/sqlite/database.h"
 #include "storage/sqlite_account_repository.h"
 #include "storage/sqlite_category_repository.h"
@@ -53,6 +54,7 @@ class AppServices {
   core::CategoryService* category_service() { return &category_service_; }
   core::OperationService* operation_service() { return &operation_service_; }
   core::BalanceService* balance_service() { return &balance_service_; }
+  core::RefundService* refund_service() { return &refund_service_; }
   core::RateService* rate_service() { return &rate_service_; }
   core::RateUpdateService* rate_update_service() {
     return &rate_update_service_;
@@ -74,6 +76,7 @@ class AppServices {
   core::OperationService operation_service_{&accounts_, &categories_,
                                             &operations_};
   core::BalanceService balance_service_{&accounts_, &operations_};
+  core::RefundService refund_service_{&operations_};
   core::ConversionService conversion_service_{&currencies_, &rates_};
   core::RateService rate_service_{&currencies_, &rates_};
   core::RateUpdateService rate_update_service_{&currencies_, &rates_,
