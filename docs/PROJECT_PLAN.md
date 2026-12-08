@@ -1,6 +1,6 @@
 # MyMoney — Project Plan and System Design
 
-> **Status:** draft v0.14 · 2026-12-08
+> **Status:** draft v0.15 · 2026-12-08
 > **Type:** personal learning project
 >
 > This document is a *living plan*. Update it when a decision is made or a milestone is finished.
@@ -579,14 +579,19 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 
 ### M7c — Refunds
 - **Build:** a new operation type `refund`: one positive movement on one of your accounts
-  with an **expense** category, so it reduces that expense; entered with a *Refund* action
-  on an expense in the journal (account, category and amount pre-filled), linked to the
-  original (`refund_of`); the journal shows "refunded 90 of 100", with a warning when the
-  refunds exceed the original. In the report a refund counts on its own date (cash basis).
-- **Learn:** amending the ledger's shape rules (ADR-0006), links between operations.
+  with an **expense** category, so it reduces that expense. Optionally linked to the
+  original expense (`refund_of`): same currency, the original's category (it follows the
+  expense when that changes), dated on or after it; an expense with refunds cannot be
+  deleted. Entered with a *Refund* button in a stored expense's form (account, category and
+  the amount not yet refunded pre-filled), or without a link on a fourth *Refund* tab; the
+  journal shows "refunded 90 of 100", with a warning when the refunds exceed the original.
+  CLI: `refund`, operation ids in the journal. In the report a refund counts on its own date
+  (cash basis). Migration 0006 rebuilds the `operation` table.
+- **Learn:** amending the ledger's shape rules (ADR-0006), links between operations,
+  rebuilding an SQLite table in a migration.
 - **Done when:** a returned ticket gives the correct balance on every day and the correct
-  expense in the report.
-- **Decisions:** D30.
+  expense per category (the journal's category filter; the report itself is M7f).
+- **Decisions:** D30 ✔ — design in [ADR-0022](adr/0022-refunds.md).
 
 ### M7d — People, debts and joint expenses
 - **Build:** a People catalogue; a debt account per person and currency, created on demand,
@@ -674,7 +679,7 @@ settings page (first setting: turning off the rate download on app start — ADR
 | D27 | Category screens | M5b | ☑ list, add, rename; also from the operation form — [ADR-0018](adr/0018-category-screens.md) |
 | D28 | Journal: browsing, editing, deleting | M6 | ☑ month pages, SQL filters incl. comment `LIKE`, archived frozen — [ADR-0019](adr/0019-journal.md) |
 | D29 | Rate in transfers, balance check | M7b | ☑ two last edited of amount out / in / rate kept, market rate pre-filled, rate ≥ 1 with flip; accounts may be allowed below zero, others warn and confirm — [ADR-0021](adr/0021-transfer-rate-and-balance-check.md) |
-| D30 | Refunds | M7c | ◐ refund type, linked to its expense, counted on its own date |
+| D30 | Refunds | M7c | ☑ refund type, optionally linked to an expense (same currency, its category), counted on its own date; an expense with refunds is not deleted — [ADR-0022](adr/0022-refunds.md) |
 | D31 | People, debts, joint expenses | M7d | ◐ debts are accounts per person and currency; joint expense = one operation |
 | D32 | Labels | M7e | ◐ label catalogue, many-to-many |
 | D33 | Income/expense report | M7f | ☐ |
@@ -699,10 +704,10 @@ accounts (D31). Already decided: level-3 categories are merged into their parent
 Open: when to add the Russian translation (Qt Linguist), and how the core's English error
 messages get translated texts.
 
-**D30–D32 (M7c–M7e).** The direction was decided on 2026-10-27 (refunds linked to their
-expense and counted on their own date, debts as accounts per person and currency, a label
-catalogue); each gets its ADR when its milestone starts. D30 and D31 amend ADR-0006: a refund is a positive movement with an
-expense category; a joint expense has a movement per person, each with the category.
+**D31–D32 (M7d–M7e).** The direction was decided on 2026-10-27 (debts as accounts per
+person and currency, a label catalogue); each gets its ADR when its milestone starts. D31
+amends ADR-0006 (as ADR-0022 did for refunds): a joint expense has a movement per person,
+each with the category.
 
 **D33 — Income/expense report (M7f).** Per currency, by category tree (ADR-0004); details
 when M7f starts.
