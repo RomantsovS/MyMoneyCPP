@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <map>
 #include <optional>
@@ -43,12 +44,7 @@
 namespace mymoney::ui {
 namespace {
 
-// What a row needs to know about an account.
-struct AccountInfo {
-  QString name;
-  int minor_digits;
-};
-
+using AccountInfo = JournalModel::AccountInfo;
 using AccountNames = std::map<core::AccountId, AccountInfo>;
 using CategoryNames = std::map<core::CategoryId, QString>;
 
@@ -184,11 +180,34 @@ RowTexts TextsOf(const core::OperationDraft& draft,
   if (first.amount.IsPositive()) {
     amount.prepend(QLocale().positiveSign());
   }
-  return {.title = first.category_id.has_value()
-                       ? categories.at(*first.category_id)
-                       : QString(),
-          .account = from.name,
-          .amount = amount};
+  const std::optional<core::CategoryId> category_id = first.category_id;
+  QString title =
+      category_id.has_value() ? categories.at(*category_id) : QString();
+  if (draft.type() == core::OperationType::kRefund) {
+    title = JournalModel::tr("Refund · %1").arg(title);
+  }
+  return {.title = std::move(title), .account = from.name, .amount = amount};
+}
+
+// The expenses among `operations`, for one SumRefunds query.
+std::vector<core::OperationId> ExpenseIds(
+    const std::vector<core::Operation>& operations) {
+  std::vector<core::OperationId> ids;
+  for (const core::Operation& operation : operations) {
+    if (operation.draft.type() == core::OperationType::kExpense) {
+      ids.push_back(operation.id);
+    }
+  }
+  return ids;
+}
+
+std::map<core::OperationId, std::int64_t> TotalsById(
+    const std::vector<core::RefundedTotal>& totals) {
+  std::map<core::OperationId, std::int64_t> result;
+  for (const core::RefundedTotal& total : totals) {
+    result.emplace(total.expense_id, total.minor_units);
+  }
+  return result;
 }
 
 // The month of today's date - the first month the journal shows.
@@ -248,19 +267,27 @@ QVariant JournalModel::data(const QModelIndex& index, int role) const {
       return row.kind;
     case kCommentRole:
       return row.comment;
+    case kRefundNoteRole:
+      return row.refund_note;
+    case kOverRefundedRole:
+      return row.over_refunded;
     default:
       return {};
   }
 }
 
 QHash<int, QByteArray> JournalModel::roleNames() const {
-  return {{kOperationIdRole, "operationId"},
-          {kDayTextRole, "dayText"},
-          {kTitleRole, "title"},
-          {kAccountRole, "account"},
-          {kAmountTextRole, "amountText"},
-          {kKindRole, "kind"},
-          {kCommentRole, "comment"}};
+  return {
+      {kOperationIdRole, "operationId"},
+      {kDayTextRole, "dayText"},
+      {kTitleRole, "title"},
+      {kAccountRole, "account"},
+      {kAmountTextRole, "amountText"},
+      {kKindRole, "kind"},
+      {kCommentRole, "comment"},
+      {kRefundNoteRole, "refundNote"},
+      {kOverRefundedRole, "overRefunded"},
+  };
 }
 
 int JournalModel::year() const { return static_cast<int>(month_.year()); }
@@ -336,29 +363,23 @@ void JournalModel::reload() {
             return categories_->List().and_then(
                 [&](const std::vector<core::Category>& all) {
                   category_choices = CategoryChoices(all);
-                  return operations_->List(Filter()).transform(
-                      [&](const std::vector<core::Operation>& operations) {
+                  return operations_->List(Filter()).and_then(
+                      [&](std::vector<core::Operation> operations) {
                         // Only a search is limited; a month shows all.
-                        const std::size_t shown =
-                            searching() ? std::min<std::size_t>(
-                                              operations.size(), kSearchLimit)
-                                        : operations.size();
-                        truncated = shown < operations.size();
-                        const CategoryNames categories = NamesOf(all);
-                        for (std::size_t i = 0; i < shown; ++i) {
-                          const core::Operation& operation = operations.at(i);
-                          const core::OperationDraft& draft = operation.draft;
-                          RowTexts texts = TextsOf(draft, accounts, categories);
-                          rows.push_back(
-                              {.id = operation.id,
-                               .day_text = DayText(draft.date()),
-                               .title = std::move(texts.title),
-                               .account = std::move(texts.account),
-                               .amount_text = std::move(texts.amount),
-                               .kind = KindText(draft.type()),
-                               .comment =
-                                   QString::fromStdString(draft.comment())});
+                        if (searching() && operations.size() > kSearchLimit) {
+                          operations.erase(
+                              std::next(operations.begin(), kSearchLimit),
+                              operations.end());
+                          truncated = true;
                         }
+                        return operations_->SumRefunds(ExpenseIds(operations))
+                            .transform(
+                                [&](const std::vector<core::RefundedTotal>&
+                                        totals) {
+                                  rows = MakeRows(operations, accounts,
+                                                  NamesOf(all),
+                                                  TotalsById(totals));
+                                });
                       });
                 });
           });
@@ -376,6 +397,40 @@ void JournalModel::reload() {
   account_choices_ = std::move(account_choices);
   category_choices_ = std::move(category_choices);
   emit loaded();
+}
+
+std::vector<JournalModel::Row> JournalModel::MakeRows(
+    const std::vector<core::Operation>& operations,
+    const std::map<core::AccountId, AccountInfo>& accounts,
+    const std::map<core::CategoryId, QString>& categories,
+    const std::map<core::OperationId, std::int64_t>& refunded) const {
+  std::vector<Row> rows;
+  rows.reserve(operations.size());
+  for (const core::Operation& operation : operations) {
+    const core::OperationDraft& draft = operation.draft;
+    RowTexts texts = TextsOf(draft, accounts, categories);
+    Row row{
+        .id = operation.id,
+        .day_text = DayText(draft.date()),
+        .title = std::move(texts.title),
+        .account = std::move(texts.account),
+        .amount_text = std::move(texts.amount),
+        .kind = KindText(draft.type()),
+        .comment = QString::fromStdString(draft.comment()),
+    };
+    if (const auto total = refunded.find(operation.id);
+        total != refunded.end()) {
+      const core::Movement& spent = draft.movements().front();
+      const int digits = accounts.at(spent.account_id).minor_digits;
+      const std::int64_t spent_units = -spent.amount.minor_units();
+      row.refund_note = tr("Refunded %1 of %2")
+                            .arg(FormatMinorUnits(total->second, digits),
+                                 FormatMinorUnits(spent_units, digits));
+      row.over_refunded = total->second > spent_units;
+    }
+    rows.push_back(std::move(row));
+  }
+  return rows;
 }
 
 core::OperationFilter JournalModel::Filter() const {

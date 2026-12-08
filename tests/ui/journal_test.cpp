@@ -181,5 +181,40 @@ TEST_F(JournalModelTest, OffersEveryAccountAndCategoryAsAFilter) {
                                      u"    Cafe"_s, u"Salary"_s}));
 }
 
+// ADR-0022: a refund row and what came back of an expense.
+TEST_F(JournalModelTest, ShowsRefundsAndHowMuchOfAnExpenseCameBack) {
+  Expense(Date(2026, 10, 3), cafe_, 10000, "dinner");
+  Expense(Date(2026, 10, 4), taxi_, 2000);
+  // List() without a filter is oldest first.
+  const core::OperationId dinner_id =
+      services_.operations()->List({})->front().id;
+  Post(OperationDraft::Refund(Date(2026, 10, 5), cash_.id, cafe_.id, Eur(6000),
+                              "", dinner_id)
+           .value());
+
+  model_.reload();
+
+  ASSERT_EQ(model_.rowCount({}), 3);
+  EXPECT_EQ(Data(0, JournalModel::kTitleRole), u"Refund · Cafe"_s);
+  EXPECT_EQ(Data(0, JournalModel::kAmountTextRole), u"+60.00 EUR"_s);
+  EXPECT_EQ(Data(0, JournalModel::kKindRole), u"refund"_s);
+  EXPECT_EQ(Data(0, JournalModel::kRefundNoteRole), QString());
+  EXPECT_EQ(Data(1, JournalModel::kRefundNoteRole), QString());  // the taxi
+  EXPECT_EQ(Data(2, JournalModel::kRefundNoteRole),
+            u"Refunded 60.00 of 100.00"_s);
+  EXPECT_FALSE(
+      model_.data(model_.index(2), JournalModel::kOverRefundedRole).toBool());
+
+  // More back than spent: the warning colour.
+  Post(OperationDraft::Refund(Date(2026, 10, 6), card_.id, cafe_.id, Eur(5000),
+                              "", dinner_id)
+           .value());
+  model_.reload();
+  EXPECT_EQ(Data(3, JournalModel::kRefundNoteRole),
+            u"Refunded 110.00 of 100.00"_s);
+  EXPECT_TRUE(
+      model_.data(model_.index(3), JournalModel::kOverRefundedRole).toBool());
+}
+
 }  // namespace
 }  // namespace mymoney::ui::test

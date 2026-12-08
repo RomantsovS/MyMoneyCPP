@@ -36,6 +36,7 @@
 #include "core/services/balance_service.h"
 #include "core/services/conversion_service.h"
 #include "core/services/operation_service.h"
+#include "core/services/refund_service.h"
 #include "core/strong_id.h"
 #include "core/transfer_amounts.h"
 #include "ui/date_convert.h"
@@ -54,6 +55,9 @@ std::optional<core::OperationType> TypeFromText(const QString& text) {
   }
   if (text == u"transfer") {
     return core::OperationType::kTransfer;
+  }
+  if (text == u"refund") {
+    return core::OperationType::kRefund;
   }
   return std::nullopt;
 }
@@ -103,7 +107,8 @@ OperationEditor::OperationEditor(const Services& services, TodayFunction today,
           services_.currencies != nullptr && services_.operations != nullptr &&
           services_.operation_service != nullptr &&
           services_.balance_service != nullptr &&
-          services_.conversion_service != nullptr && today_ != nullptr,
+          services_.conversion_service != nullptr &&
+          services_.refund_service != nullptr && today_ != nullptr,
       "OperationEditor needs its repositories, services and today");
   date_ = today_();
 }
@@ -132,8 +137,9 @@ QString OperationEditor::type() const {
 
 void OperationEditor::setType(const QString& type) {
   const std::optional<core::OperationType> new_type = TypeFromText(type);
-  // An edited operation keeps its type (ADR-0019).
-  if (!new_type.has_value() || *new_type == type_ || isEditing()) {
+  // An edited operation keeps its type (ADR-0019), a linked refund too.
+  if (!new_type.has_value() || *new_type == type_ || isEditing() ||
+      isLinkedRefund()) {
     return;
   }
   type_ = *new_type;
@@ -253,6 +259,32 @@ QString OperationEditor::categoryName() const {
                                : QString();
 }
 
+QString OperationEditor::refundOfText() const {
+  if (!refund_of_.has_value()) {
+    return {};
+  }
+  const core::OperationDraft& draft = refund_of_->draft;
+  return tr("Refund of %1, %2, %3")
+      .arg(ExpenseLabel(*refund_of_),
+           QLocale().toString(ToQDate(draft.date()),
+                              QStringLiteral("d MMM yyyy")),
+           MoneyText(-draft.movements().front().amount));
+}
+
+QString OperationEditor::requiredCurrencyCode() const {
+  return refund_of_.has_value()
+             ? QString::fromUtf8(refund_of_->draft.movements()
+                                     .front()
+                                     .amount.currency()
+                                     .code())
+             : QString();
+}
+
+bool OperationEditor::canRefund() const {
+  return isEditing() && type_ == core::OperationType::kExpense &&
+         account_.has_value() && !account_->account.archived;
+}
+
 QString OperationEditor::dateText() const {
   return QLocale().toString(ToQDate(date_), QLocale::ShortFormat);
 }
@@ -314,6 +346,7 @@ void OperationEditor::startNew() {
   saved_text_.clear();
   accounts_chosen_ = false;
   operation_id_.reset();
+  refund_of_.reset();
   ApplyDefaultAccounts();
   UpdateLinkedFields();
   LoadRecentCategories();
@@ -324,6 +357,11 @@ void OperationEditor::chooseAccount(qint64 account_id) {
   std::optional<ChosenAccount> account =
       LoadAccount(core::AccountId(account_id));
   if (!account.has_value() || account->account.archived) {
+    return;
+  }
+  // A linked refund goes to an account in the expense's currency (ADR-0022).
+  if (isLinkedRefund() && QString::fromUtf8(account->account.currency.code()) !=
+                              requiredCurrencyCode()) {
     return;
   }
   account_ = std::move(account);
@@ -348,7 +386,9 @@ void OperationEditor::chooseCategory(qint64 category_id) {
   core::Result<core::Category> category =
       services_.categories->Get(core::CategoryId(category_id));
   // Only a category of this operation's kind - never a group (ADR-0015).
-  if (!category || category->is_group || category->kind != KindOf(type_)) {
+  // A linked refund has the category of its expense (ADR-0022).
+  if (!category || category->is_group || category->kind != KindOf(type_) ||
+      isLinkedRefund()) {
     return;
   }
   category_ = std::move(*category);
@@ -432,8 +472,63 @@ bool OperationEditor::load(qint64 operation_id) {
       category_ = std::move(*category);
     }
   }
+  if (const std::optional<core::OperationId> expense_id = draft.refund_of();
+      expense_id.has_value()) {
+    if (core::Result<core::Operation> expense =
+            services_.operations->Get(*expense_id)) {
+      refund_of_ = std::move(*expense);
+    }
+  }
   operation_id_ = operation->id;
   accounts_chosen_ = true;
+  LoadRecentCategories();
+  emit changed();
+  return true;
+}
+
+bool OperationEditor::startRefund() {
+  if (!canRefund() || !operation_id_.has_value()) {
+    return false;
+  }
+  // The expense as stored, not as the form may show it now.
+  const core::Result<core::Operation> expense =
+      services_.operations->Get(*operation_id_);
+  std::optional<ChosenAccount> account;
+  std::optional<core::Category> category;
+  std::int64_t not_refunded = 0;
+  if (expense) {
+    const core::Movement& spent = expense->draft.movements().front();
+    account = LoadAccount(spent.account_id);
+    const std::optional<core::CategoryId> category_id = spent.category_id;
+    if (category_id.has_value()) {
+      if (core::Result<core::Category> loaded =
+              services_.categories->Get(*category_id)) {
+        category = std::move(*loaded);
+      }
+    }
+    const core::Result<std::vector<core::RefundedTotal>> refunded =
+        services_.operations->SumRefunds({expense->id});
+    not_refunded =
+        -spent.amount.minor_units() -
+        (refunded && !refunded->empty() ? refunded->front().minor_units : 0);
+  }
+  if (!account.has_value() || account->account.archived ||
+      !category.has_value()) {
+    error_text_ = tr("This expense cannot be refunded here.");
+    emit changed();
+    return false;
+  }
+
+  startNew();
+  type_ = core::OperationType::kRefund;
+  amount_text_ = not_refunded > 0 ? QString::fromStdString(core::FormatAmount(
+                                        not_refunded, account->minor_digits))
+                                  : QString();
+  account_ = std::move(account);
+  category_ = std::move(category);
+  refund_of_ = *expense;
+  accounts_chosen_ = true;
+  UpdateLinkedFields();
   LoadRecentCategories();
   emit changed();
   return true;
@@ -442,9 +537,7 @@ bool OperationEditor::load(qint64 operation_id) {
 bool OperationEditor::save(bool confirmed) {
   warning_text_.clear();
   const core::Result<core::OperationDraft> draft = BuildDraft();
-  if (draft && !confirmed &&
-      !AcceptWarnings(
-          services_.balance_service->CheckDraft(*draft, operation_id_))) {
+  if (draft && !confirmed && !AcceptWarnings(SaveWarnings(*draft))) {
     return false;
   }
   core::Result<core::Operation> stored =
@@ -473,7 +566,10 @@ bool OperationEditor::deleteOperation(bool confirmed) {
   }
   const core::OperationId id = *operation_id_;
   if (!confirmed &&
-      !AcceptWarnings(services_.balance_service->CheckDelete(id))) {
+      !AcceptWarnings(services_.balance_service->CheckDelete(id).transform(
+          [&](const std::vector<core::BalanceWarning>& warnings) {
+            return BalanceWarningLines(warnings);
+          }))) {
     return false;
   }
   // The message describes the operation as it is stored, not the form.
@@ -498,12 +594,11 @@ bool OperationEditor::deleteOperation(bool confirmed) {
 // --- Helpers
 // ------------------------------------------------------------------
 
-bool OperationEditor::AcceptWarnings(
-    const core::Result<std::vector<core::BalanceWarning>>& warnings) {
-  if (!warnings) {
-    error_text_ = QString::fromStdString(warnings.error().message);
-  } else if (!warnings->empty()) {
-    warning_text_ = WarningText(*warnings);
+bool OperationEditor::AcceptWarnings(const core::Result<QStringList>& lines) {
+  if (!lines) {
+    error_text_ = QString::fromStdString(lines.error().message);
+  } else if (!lines->isEmpty()) {
+    warning_text_ = lines->join(u'\n');
     error_text_.clear();
   } else {
     return true;
@@ -513,21 +608,67 @@ bool OperationEditor::AcceptWarnings(
   return false;
 }
 
-QString OperationEditor::WarningText(
+core::Result<QStringList> OperationEditor::SaveWarnings(
+    const core::OperationDraft& draft) const {
+  const core::Result<std::vector<core::BalanceWarning>> balance =
+      services_.balance_service->CheckDraft(draft, operation_id_);
+  if (!balance) {
+    return std::unexpected(balance.error());
+  }
+  const core::Result<std::optional<core::RefundWarning>> refund =
+      services_.refund_service->CheckDraft(draft, operation_id_);
+  if (!refund) {
+    return std::unexpected(refund.error());
+  }
+  QStringList lines = BalanceWarningLines(*balance);
+  if (const std::optional<core::RefundWarning>& warning = *refund;
+      warning.has_value()) {
+    lines.append(RefundWarningLine(*warning));
+  }
+  return lines;
+}
+
+QStringList OperationEditor::BalanceWarningLines(
     const std::vector<core::BalanceWarning>& warnings) const {
   QStringList lines;
   for (const core::BalanceWarning& warning : warnings) {
-    const core::Result<core::Currency> currency =
-        services_.currencies->Get(warning.lowest.currency());
-    const QString lowest =
-        currency ? FormatMoney(warning.lowest, currency->minor_digits())
-                 : QString::fromUtf8(warning.lowest.currency().code());
     lines.append(tr("%1 goes below zero: %2 on %3.")
-                     .arg(QString::fromStdString(warning.account.name), lowest,
+                     .arg(QString::fromStdString(warning.account.name),
+                          MoneyText(warning.lowest),
                           QLocale().toString(ToQDate(warning.date),
                                              QLocale::ShortFormat)));
   }
-  return lines.join(u'\n');
+  return lines;
+}
+
+QString OperationEditor::RefundWarningLine(
+    const core::RefundWarning& warning) const {
+  return tr("Refunds of %1 would be %2, more than the expense (%3).")
+      .arg(ExpenseLabel(warning.expense), MoneyText(warning.refunded),
+           MoneyText(-warning.expense.draft.movements().front().amount));
+}
+
+QString OperationEditor::ExpenseLabel(const core::Operation& expense) const {
+  const core::OperationDraft& draft = expense.draft;
+  if (!draft.comment().empty()) {
+    return QStringLiteral("'%1'").arg(QString::fromStdString(draft.comment()));
+  }
+  const std::optional<core::CategoryId> category_id =
+      draft.movements().front().category_id;
+  if (category_id.has_value()) {
+    if (const core::Result<core::Category> category =
+            services_.categories->Get(*category_id)) {
+      return QStringLiteral("'%1'").arg(QString::fromStdString(category->name));
+    }
+  }
+  return tr("the expense");
+}
+
+QString OperationEditor::MoneyText(const core::Money& money) const {
+  const core::Result<core::Currency> currency =
+      services_.currencies->Get(money.currency());
+  return currency ? FormatMoney(money, currency->minor_digits())
+                  : QString::fromUtf8(money.currency().code());
 }
 
 void OperationEditor::UpdateLinkedFields() {
@@ -642,8 +783,12 @@ void OperationEditor::FillToAccount() {
 
 void OperationEditor::LoadRecentCategories() {
   recent_categories_.clear();
+  // A refund offers the categories of recent expenses.
   const core::Result<std::vector<core::CategoryId>> ids =
-      services_.operations->RecentCategories(type_, kRecentCategoryCount);
+      services_.operations->RecentCategories(
+          type_ == core::OperationType::kRefund ? core::OperationType::kExpense
+                                                : type_,
+          kRecentCategoryCount);
   if (!ids) {
     return;  // only a convenience: the picker still offers every category
   }
@@ -676,13 +821,24 @@ core::Result<core::OperationDraft> OperationEditor::BuildDraft() const {
     if (!category_.has_value()) {
       return Incomplete("choose a category");
     }
-    return type_ == core::OperationType::kExpense
-               ? core::OperationDraft::Expense(date_, account_->account.id,
-                                               category_->id, amount,
-                                               std::move(comment))
-               : core::OperationDraft::Income(date_, account_->account.id,
-                                              category_->id, amount,
-                                              std::move(comment));
+    switch (type_) {
+      case core::OperationType::kExpense:
+        return core::OperationDraft::Expense(date_, account_->account.id,
+                                             category_->id, amount,
+                                             std::move(comment));
+      case core::OperationType::kIncome:
+        return core::OperationDraft::Income(date_, account_->account.id,
+                                            category_->id, amount,
+                                            std::move(comment));
+      case core::OperationType::kRefund:
+        return core::OperationDraft::Refund(
+            date_, account_->account.id, category_->id, amount,
+            std::move(comment),
+            refund_of_.has_value() ? std::optional(refund_of_->id)
+                                   : std::nullopt);
+      case core::OperationType::kTransfer:
+        break;
+    }
   }
 
   if (!to_account_.has_value()) {

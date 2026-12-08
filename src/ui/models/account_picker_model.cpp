@@ -73,7 +73,11 @@ void AccountPickerModel::reload() {
   if (accounts) {
     std::ranges::copy_if(
         *accounts, std::back_inserter(rows_),
-        [](const core::Account& account) { return !account.archived; });
+        [&](const core::Account& account) {
+          return !account.archived &&
+                 (currency_code_.isEmpty() ||
+                  QString::fromUtf8(account.currency.code()) == currency_code_);
+        });
     error_text_.clear();
   } else {
     error_text_ = QString::fromStdString(std::move(accounts).error().message);

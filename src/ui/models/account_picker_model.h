@@ -21,12 +21,17 @@ class QQmlEngine;
 namespace mymoney::ui {
 
 // The accounts an operation may use: the active ones, in creation order
-// (ADR-0017). Archived accounts get no new operations.
+// (ADR-0017). Archived accounts get no new operations. A linked refund
+// (ADR-0022) limits them to one currency.
 class AccountPickerModel : public QAbstractListModel {
   Q_OBJECT
   QML_ELEMENT
   QML_SINGLETON
   Q_PROPERTY(QString errorText READ errorText NOTIFY loaded FINAL)
+  // Only accounts in this currency ("EUR"); empty: any. Takes effect on
+  // reload().
+  Q_PROPERTY(QString currencyCode READ currencyCode WRITE setCurrencyCode NOTIFY
+                 loaded FINAL)
 
  public:
   // The roles QML reads, by name (see roleNames()). Qt passes roles as int.
@@ -51,6 +56,8 @@ class AccountPickerModel : public QAbstractListModel {
 
   // Empty unless the last reload() failed.
   [[nodiscard]] QString errorText() const { return error_text_; }
+  [[nodiscard]] QString currencyCode() const { return currency_code_; }
+  void setCurrencyCode(const QString& code) { currency_code_ = code; }
 
   Q_INVOKABLE void reload();
 
@@ -61,6 +68,7 @@ class AccountPickerModel : public QAbstractListModel {
   core::AccountRepository* accounts_;
   std::vector<core::Account> rows_;
   QString error_text_;
+  QString currency_code_;
 };
 
 }  // namespace mymoney::ui

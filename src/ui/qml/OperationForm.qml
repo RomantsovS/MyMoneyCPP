@@ -8,10 +8,10 @@ import QtQuick.Layouts
 
 import MyMoney.UI
 
-// The operation form (ADR-0017): an expense, an income or a transfer. The
-// amount has the focus when the page opens, the account and the date are
-// pre-filled, a recent category is one tap. The state lives in the
-// OperationEditor singleton; this page only binds to it.
+// The operation form (ADR-0017): an expense, an income, a transfer or a
+// refund (ADR-0022). The amount has the focus when the page opens, the
+// account and the date are pre-filled, a recent category is one tap. The
+// state lives in the OperationEditor singleton; this page only binds to it.
 Page {
     id: page
 
@@ -106,9 +106,10 @@ Page {
 
             TabBar {
                 Layout.fillWidth: true
-                // An edited operation keeps its type.
-                enabled: !OperationEditor.isEditing
-                currentIndex: ["expense", "income", "transfer"].indexOf(OperationEditor.type)
+                // An edited operation keeps its type, a refund of an expense
+                // too.
+                enabled: !OperationEditor.isEditing && !OperationEditor.isLinkedRefund
+                currentIndex: ["expense", "income", "transfer", "refund"].indexOf(OperationEditor.type)
 
                 TabButton {
                     text: qsTr("Expense")
@@ -122,6 +123,21 @@ Page {
                     text: qsTr("Transfer")
                     onClicked: OperationEditor.type = "transfer"
                 }
+                // A refund without a link: cashback, an expense not in the
+                // app. A refund of an expense starts from its Refund button.
+                TabButton {
+                    text: qsTr("Refund")
+                    onClicked: OperationEditor.type = "refund"
+                }
+            }
+
+            // "Refund of 'Train ticket', 5 Nov 2026, 100.00 EUR".
+            Label {
+                visible: OperationEditor.refundOfText !== ""
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                text: OperationEditor.refundOfText
             }
 
             RowLayout {
@@ -198,8 +214,10 @@ Page {
                 text: qsTr("Market rate on this date")
             }
 
+            // A refund of an expense has the expense's category.
             PickerRow {
                 visible: !page.isTransfer
+                enabled: !OperationEditor.isLinkedRefund
                 caption: qsTr("Category")
                 value: OperationEditor.categoryName !== "" ? OperationEditor.categoryName : qsTr("Choose")
                 onClicked: page.StackView.view.push(categoryPicker)
@@ -207,7 +225,7 @@ Page {
 
             // The recent categories: the usual case is one tap here.
             Flow {
-                visible: !page.isTransfer && OperationEditor.recentCategories.length > 0
+                visible: !page.isTransfer && !OperationEditor.isLinkedRefund && OperationEditor.recentCategories.length > 0
                 Layout.fillWidth: true
                 spacing: 8
 
@@ -279,10 +297,18 @@ Page {
                 text: OperationEditor.errorText
             }
 
+            // A stored expense: a new refund of it (ADR-0022), in this form.
+            Button {
+                visible: OperationEditor.canRefund
+                Layout.topMargin: 16
+                text: qsTr("Refund")
+                onClicked: OperationEditor.startRefund()
+            }
+
             // Only for an existing operation; asks first (ADR-0019).
             Button {
                 visible: OperationEditor.isEditing
-                Layout.topMargin: 16
+                Layout.topMargin: OperationEditor.canRefund ? 0 : 16
                 flat: true
                 Material.foreground: Material.Red
                 text: qsTr("Delete operation")
@@ -313,7 +339,8 @@ Page {
         }
     }
 
-    // An account would go below zero (ADR-0021): a warning, not an error.
+    // An account would go below zero (ADR-0021), refunds would be more than
+    // their expense (ADR-0022): warnings, not errors.
     Dialog {
         id: confirmBelowZero
 

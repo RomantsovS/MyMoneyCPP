@@ -134,6 +134,7 @@ int main(int argc, char* argv[]) {
           .operation_service = services.operation_service(),
           .balance_service = services.balance_service(),
           .conversion_service = services.conversion_service(),
+          .refund_service = services.refund_service(),
       },
       mymoney::ui::LocalToday);
   account_list.reload();

@@ -87,6 +87,7 @@ class OperationEditorTest : public UiTest {
           .operation_service = services_.operation_service(),
           .balance_service = services_.balance_service(),
           .conversion_service = services_.conversion_service(),
+          .refund_service = services_.refund_service(),
       },
       [] { return Date(2026, 10, 25); }};
   QSignalSpy saved_{&editor_, &OperationEditor::saved};
@@ -557,6 +558,165 @@ TEST_F(OperationEditorTest, StartingANewOneLeavesEditMode) {
 
   EXPECT_FALSE(editor_.isEditing());
   EXPECT_TRUE(editor_.amountText().isEmpty());
+}
+
+// --- Refunds (ADR-0022)
+
+// A 100.00 EUR "Train ticket" on the card on 2026-10-20. The accounts may go
+// below zero, so only the over-refund check warns.
+class RefundEditorTest : public OperationEditorTest {
+ protected:
+  [[nodiscard]] core::Operation Post(const core::OperationDraft& draft) {
+    return services_.operation_service()->Post(draft).value();
+  }
+
+  core::Operation RefundOfTicket(std::int64_t minor_units) {
+    return Post(core::OperationDraft::Refund(Date(2026, 10, 22), card_.id,
+                                             travel_.id, Eur(minor_units), "",
+                                             ticket_.id)
+                    .value());
+  }
+
+  core::Account card_ = AddCreditAccount("Card", kEur);
+  core::Account cash_ = AddCreditAccount("Cash", kEur);
+  core::Account dollars_ = AddCreditAccount("Dollars", kUsd);
+  core::Category travel_ = AddCategory("Travel", CategoryKind::kExpense);
+  core::Category food_ = AddCategory("Food", CategoryKind::kExpense);
+  core::Operation ticket_ =
+      Post(core::OperationDraft::Expense(Date(2026, 10, 20), card_.id,
+                                         travel_.id, Eur(10000), "Train ticket")
+               .value());
+};
+
+TEST_F(RefundEditorTest, AddsARefundWithoutALink) {
+  editor_.startNew();
+  editor_.setType(u"refund"_s);
+  editor_.setAmountText(u"1.50"_s);
+  editor_.chooseCategory(food_.id.value());  // an expense category
+
+  EXPECT_FALSE(editor_.isLinkedRefund());
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  EXPECT_EQ(editor_.savedText(), u"Refund 1.50 EUR saved"_s);
+  const core::Operation stored =
+      services_.operations()->Latest(core::OperationType::kRefund).value();
+  EXPECT_EQ(stored.draft.refund_of(), std::nullopt);
+  EXPECT_EQ(stored.draft.movements().front().amount, Eur(150));
+}
+
+TEST_F(RefundEditorTest, StartsARefundOfTheExpenseBeingEdited) {
+  RefundOfTicket(4000);
+  ASSERT_TRUE(editor_.load(ticket_.id.value()));
+  ASSERT_TRUE(editor_.canRefund());
+
+  ASSERT_TRUE(editor_.startRefund());
+
+  EXPECT_FALSE(editor_.isEditing());
+  EXPECT_EQ(editor_.type(), u"refund"_s);
+  EXPECT_TRUE(editor_.isLinkedRefund());
+  EXPECT_EQ(editor_.refundOfText(),
+            u"Refund of 'Train ticket', 20 Oct 2026, 100.00 EUR"_s);
+  EXPECT_EQ(editor_.amountText(), u"60.00"_s);  // not refunded yet
+  EXPECT_EQ(editor_.accountName(), u"Card"_s);
+  EXPECT_EQ(editor_.categoryName(), u"Travel"_s);
+  EXPECT_TRUE(editor_.isToday());
+  EXPECT_EQ(editor_.requiredCurrencyCode(), u"EUR"_s);
+
+  // The category and the type are locked; the account stays in EUR.
+  editor_.chooseCategory(food_.id.value());
+  editor_.setType(u"expense"_s);
+  editor_.chooseAccount(dollars_.id.value());
+  EXPECT_EQ(editor_.categoryName(), u"Travel"_s);
+  EXPECT_EQ(editor_.type(), u"refund"_s);
+  EXPECT_EQ(editor_.accountName(), u"Card"_s);
+  editor_.chooseAccount(cash_.id.value());
+  EXPECT_EQ(editor_.accountName(), u"Cash"_s);
+
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  EXPECT_EQ(editor_.savedText(), u"Refund 60.00 EUR saved"_s);
+  const core::Operation stored =
+      services_.operations()->Latest(core::OperationType::kRefund).value();
+  EXPECT_EQ(stored.draft.refund_of(), ticket_.id);
+  EXPECT_EQ(stored.draft.movements().front().account_id, cash_.id);
+}
+
+TEST_F(RefundEditorTest, AFullyRefundedExpenseStartsWithoutAnAmount) {
+  RefundOfTicket(10000);
+  ASSERT_TRUE(editor_.load(ticket_.id.value()));
+
+  ASSERT_TRUE(editor_.startRefund());
+
+  EXPECT_TRUE(editor_.amountText().isEmpty());
+  EXPECT_FALSE(editor_.valid());
+}
+
+TEST_F(RefundEditorTest, AsksBeforeRefundingMoreThanTheExpense) {
+  RefundOfTicket(8000);
+  ASSERT_TRUE(editor_.load(ticket_.id.value()));
+  ASSERT_TRUE(editor_.startRefund());
+  editor_.setAmountText(u"30"_s);
+
+  EXPECT_FALSE(editor_.save());
+  EXPECT_EQ(editor_.warningText(),
+            u"Refunds of 'Train ticket' would be 110.00 EUR, more than the "
+            u"expense (100.00 EUR)."_s);
+  EXPECT_EQ(saved_.count(), 0);
+  ASSERT_TRUE(editor_.save(true)) << editor_.errorText().toStdString();
+  EXPECT_EQ(saved_.count(), 1);
+}
+
+TEST_F(RefundEditorTest, AsksBeforeEditingAnExpenseBelowItsRefunds) {
+  RefundOfTicket(4000);
+  ASSERT_TRUE(editor_.load(ticket_.id.value()));
+  editor_.setAmountText(u"30"_s);
+
+  EXPECT_FALSE(editor_.save());
+  EXPECT_EQ(editor_.warningText(),
+            u"Refunds of 'Train ticket' would be 40.00 EUR, more than the "
+            u"expense (30.00 EUR)."_s);
+}
+
+TEST_F(RefundEditorTest, EditingALinkedRefundShowsItsExpense) {
+  const core::Operation refund = RefundOfTicket(4000);
+
+  ASSERT_TRUE(editor_.load(refund.id.value()));
+
+  EXPECT_TRUE(editor_.isLinkedRefund());
+  EXPECT_EQ(editor_.refundOfText(),
+            u"Refund of 'Train ticket', 20 Oct 2026, 100.00 EUR"_s);
+  EXPECT_FALSE(editor_.canRefund());
+  editor_.chooseCategory(food_.id.value());
+  EXPECT_EQ(editor_.categoryName(), u"Travel"_s);
+
+  editor_.startNew();
+  EXPECT_FALSE(editor_.isLinkedRefund());
+  EXPECT_TRUE(editor_.refundOfText().isEmpty());
+}
+
+TEST_F(RefundEditorTest, OnlyAnExpenseOnAnActiveAccountCanBeRefunded) {
+  const core::Category salary = AddCategory("Salary", CategoryKind::kIncome);
+  const core::Operation income =
+      Post(core::OperationDraft::Income(Date(2026, 10, 20), card_.id, salary.id,
+                                        Eur(500), "")
+               .value());
+  ASSERT_TRUE(editor_.load(income.id.value()));
+  EXPECT_FALSE(editor_.canRefund());
+  EXPECT_FALSE(editor_.startRefund());
+
+  ASSERT_TRUE(services_.account_service()->Archive(card_.id));
+  ASSERT_TRUE(editor_.load(ticket_.id.value()));
+  EXPECT_FALSE(editor_.canRefund());
+  EXPECT_FALSE(editor_.startRefund());
+  EXPECT_TRUE(editor_.isEditing());
+}
+
+// The core refuses deleting an expense with refunds; the form says why.
+TEST_F(RefundEditorTest, AnExpenseWithRefundsCannotBeDeleted) {
+  RefundOfTicket(4000);
+  ASSERT_TRUE(editor_.load(ticket_.id.value()));
+
+  EXPECT_FALSE(editor_.deleteOperation());
+  EXPECT_EQ(editor_.errorText(),
+            u"this expense has refunds; delete them first"_s);
 }
 
 }  // namespace

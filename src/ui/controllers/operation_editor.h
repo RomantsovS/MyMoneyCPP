@@ -10,6 +10,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QtGlobal>
 #include <QtQmlIntegration>
@@ -18,6 +19,7 @@
 #include "core/category.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/money.h"
 #include "core/operation.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
@@ -26,6 +28,7 @@
 #include "core/services/balance_service.h"
 #include "core/services/conversion_service.h"
 #include "core/services/operation_service.h"
+#include "core/services/refund_service.h"
 #include "core/strong_id.h"
 #include "core/transfer_amounts.h"
 
@@ -35,17 +38,18 @@ class QQmlEngine;
 namespace mymoney::ui {
 
 // The state behind the operation form (ADR-0017): one form for an expense, an
-// income or a transfer. startNew() fills in the accounts of the latest
-// operation of that type and today's date; QML binds to the properties and
-// calls the choose...() and set...Date() functions; save() posts the
-// operation through OperationService, which checks every rule again.
+// income, a transfer or a refund (ADR-0022). startNew() fills in the accounts
+// of the latest operation of that type and today's date; startRefund() a
+// refund of the expense being edited. QML binds to the properties and calls
+// the choose...() and set...Date() functions; save() posts the operation
+// through OperationService, which checks every rule again.
 class OperationEditor : public QObject {
   Q_OBJECT
   QML_ELEMENT
   QML_SINGLETON
-  // "expense", "income" or "transfer" - the texts the CLI and the database
-  // use. (A C++ enum would need names starting with an upper-case letter to
-  // be usable in QML, which our naming rules do not allow.)
+  // "expense", "income", "transfer" or "refund" - the texts the CLI and the
+  // database use. (A C++ enum would need names starting with an upper-case
+  // letter to be usable in QML, which our naming rules do not allow.)
   Q_PROPERTY(QString type READ type WRITE setType NOTIFY changed FINAL)
   Q_PROPERTY(QString amountText READ amountText WRITE setAmountText NOTIFY
                  changed FINAL)
@@ -75,6 +79,16 @@ class OperationEditor : public QObject {
   // The category of an expense or income; -1 and "" if none is chosen yet.
   Q_PROPERTY(qint64 categoryId READ categoryId NOTIFY changed FINAL)
   Q_PROPERTY(QString categoryName READ categoryName NOTIFY changed FINAL)
+  // A refund of an expense (ADR-0022): "Refund of 'Train ticket', 5 Nov
+  // 2026, 100.00 EUR"; empty for every other operation. Its category and
+  // type are locked, and its account must be in the expense's currency.
+  Q_PROPERTY(QString refundOfText READ refundOfText NOTIFY changed FINAL)
+  Q_PROPERTY(bool isLinkedRefund READ isLinkedRefund NOTIFY changed FINAL)
+  // The currency the account picker is limited to; empty: any.
+  Q_PROPERTY(QString requiredCurrencyCode READ requiredCurrencyCode NOTIFY
+                 changed FINAL)
+  // A stored expense on an active account is edited: startRefund() works.
+  Q_PROPERTY(bool canRefund READ canRefund NOTIFY changed FINAL)
   // Up to kRecentCategoryCount maps {categoryId, name}, newest first.
   Q_PROPERTY(
       QVariantList recentCategories READ recentCategories NOTIFY changed FINAL)
@@ -92,8 +106,9 @@ class OperationEditor : public QObject {
   Q_PROPERTY(bool valid READ valid NOTIFY changed FINAL)
   // Empty unless the last save() failed.
   Q_PROPERTY(QString errorText READ errorText NOTIFY changed FINAL)
-  // Empty unless the last save() or deleteOperation() stopped because an
-  // account would go below zero (ADR-0021): one line per account.
+  // Empty unless the last save() or deleteOperation() stopped for a
+  // warning: one line per account that would go below zero (ADR-0021) and
+  // one for an expense whose refunds would be more than it (ADR-0022).
   Q_PROPERTY(QString warningText READ warningText NOTIFY changed FINAL)
   // An existing operation is edited (ADR-0019): its type is fixed, and it
   // can be deleted.
@@ -117,6 +132,7 @@ class OperationEditor : public QObject {
     core::OperationService* operation_service;
     core::BalanceService* balance_service;
     core::ConversionService* conversion_service;
+    core::RefundService* refund_service;
   };
 
   // `today` gives the current date (injected so tests are repeatable).
@@ -154,6 +170,10 @@ class OperationEditor : public QObject {
   [[nodiscard]] QString toCurrencyCode() const;
   [[nodiscard]] qint64 categoryId() const;
   [[nodiscard]] QString categoryName() const;
+  [[nodiscard]] QString refundOfText() const;
+  [[nodiscard]] bool isLinkedRefund() const { return refund_of_.has_value(); }
+  [[nodiscard]] QString requiredCurrencyCode() const;
+  [[nodiscard]] bool canRefund() const;
   [[nodiscard]] QVariantList recentCategories() const {
     return recent_categories_;
   }
@@ -176,8 +196,13 @@ class OperationEditor : public QObject {
   // The form for an existing operation (ADR-0019); false (and errorText) if
   // it cannot be loaded.
   Q_INVOKABLE bool load(qint64 operation_id);
+  // A new refund of the stored expense being edited (ADR-0022): its account
+  // and category, the amount not refunded yet, today. False (and errorText)
+  // unless canRefund.
+  Q_INVOKABLE bool startRefund();
   // The account, the target account of a transfer, the category. Unknown
-  // ids are ignored (the pickers only offer existing ones).
+  // ids are ignored (the pickers only offer existing ones), and so are
+  // accounts in another currency and every category for a linked refund.
   Q_INVOKABLE void chooseAccount(qint64 account_id);
   Q_INVOKABLE void chooseToAccount(qint64 account_id);
   Q_INVOKABLE void chooseCategory(qint64 category_id);
@@ -190,8 +215,8 @@ class OperationEditor : public QObject {
   Q_INVOKABLE void flipRate();
   // Posts the operation, or updates the one being edited. True, savedText
   // and saved() on success; false and errorText otherwise. Unless
-  // `confirmed`, it first checks the balances (ADR-0021): if an account
-  // would go below zero, it saves nothing and returns false with
+  // `confirmed`, it first checks the balances (ADR-0021) and the refunds
+  // (ADR-0022): on a warning it saves nothing and returns false with
   // warningText, and the form asks the user to confirm.
   Q_INVOKABLE bool save(bool confirmed = false);
   // Deletes the operation being edited. True, savedText and saved() on
@@ -228,12 +253,20 @@ class OperationEditor : public QObject {
   [[nodiscard]] core::Result<core::OperationDraft> BuildDraft() const;
   // The amount of a stored operation for a message, e.g. "12.50 EUR".
   [[nodiscard]] QString AmountText(const core::Operation& operation) const;
-  [[nodiscard]] QString WarningText(
+  // The warning lines of saving `draft` (ADR-0021, ADR-0022).
+  [[nodiscard]] core::Result<QStringList> SaveWarnings(
+      const core::OperationDraft& draft) const;
+  [[nodiscard]] QStringList BalanceWarningLines(
       const std::vector<core::BalanceWarning>& warnings) const;
-  // Sets warningText if `warnings` holds any, errorText if the check failed;
+  [[nodiscard]] QString RefundWarningLine(
+      const core::RefundWarning& warning) const;
+  // Sets warningText if `lines` holds any, errorText if the check failed;
   // true if the change may go ahead without asking.
-  bool AcceptWarnings(
-      const core::Result<std::vector<core::BalanceWarning>>& warnings);
+  bool AcceptWarnings(const core::Result<QStringList>& lines);
+  // "'Train ticket'" (its comment) or "'Food'" (its category), for messages.
+  [[nodiscard]] QString ExpenseLabel(const core::Operation& expense) const;
+  // An amount as the user reads it, e.g. "12.50 EUR".
+  [[nodiscard]] QString MoneyText(const core::Money& money) const;
 
   Services services_;
   TodayFunction today_;
@@ -253,6 +286,8 @@ class OperationEditor : public QObject {
   std::chrono::year_month_day date_{};  // set to today by the constructor
   bool accounts_chosen_ = false;  // the user picked an account in this form
   std::optional<core::OperationId> operation_id_;  // the one being edited
+  // The expense of a linked refund (ADR-0022), as stored.
+  std::optional<core::Operation> refund_of_;
   QString comment_;
   QString error_text_;
   QString warning_text_;

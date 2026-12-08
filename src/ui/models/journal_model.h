@@ -2,7 +2,9 @@
 #define MYMONEY_UI_MODELS_JOURNAL_MODEL_H_
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <vector>
 
 #include <QAbstractListModel>
@@ -16,6 +18,7 @@
 #include <QtGlobal>
 #include <QtQmlIntegration>
 
+#include "core/operation.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
@@ -68,13 +71,24 @@ class JournalModel : public QAbstractListModel {
   // The roles QML reads, by name (see roleNames()). Qt passes roles as int.
   static constexpr int kOperationIdRole = Qt::UserRole + 1;
   static constexpr int kDayTextRole = Qt::UserRole + 2;  // the section
-  static constexpr int kTitleRole = Qt::UserRole + 3;    // category or a → b
+  // The category ("Refund · category" for a refund, ADR-0022) or "a → b".
+  static constexpr int kTitleRole = Qt::UserRole + 3;
   static constexpr int kAccountRole = Qt::UserRole + 4;  // empty: transfer
   static constexpr int kAmountTextRole = Qt::UserRole + 5;
   static constexpr int kKindRole = Qt::UserRole + 6;  // expense/income/...
   static constexpr int kCommentRole = Qt::UserRole + 7;
+  // An expense with refunds (ADR-0022): "Refunded 90.00 of 100.00", and
+  // whether the refunds are more than the expense (the warning colour).
+  static constexpr int kRefundNoteRole = Qt::UserRole + 8;
+  static constexpr int kOverRefundedRole = Qt::UserRole + 9;
 
   using TodayFunction = std::function<std::chrono::year_month_day()>;
+
+  // What a row needs to know about an account (used by reload()'s helpers).
+  struct AccountInfo {
+    QString name;
+    int minor_digits;
+  };
 
   // The repositories are not owned and must outlive the model. `today` gives
   // the current date: the first month shown, "Today" and "Yesterday".
@@ -137,6 +151,8 @@ class JournalModel : public QAbstractListModel {
     QString amount_text;
     QString kind;
     QString comment;
+    QString refund_note;
+    bool over_refunded = false;
   };
 
   // The day header: "Today", "Yesterday" or e.g. "Fri, 23 Oct" (with the
@@ -144,6 +160,13 @@ class JournalModel : public QAbstractListModel {
   [[nodiscard]] QString DayText(std::chrono::year_month_day date) const;
   // The query for the current month or search, with the filters.
   [[nodiscard]] core::OperationFilter Filter() const;
+  // The rows of `operations`; `refunded` holds the refunded total of each
+  // expense that has refunds.
+  [[nodiscard]] std::vector<Row> MakeRows(
+      const std::vector<core::Operation>& operations,
+      const std::map<core::AccountId, AccountInfo>& accounts,
+      const std::map<core::CategoryId, QString>& categories,
+      const std::map<core::OperationId, std::int64_t>& refunded) const;
 
   core::AccountRepository* accounts_;
   core::CategoryRepository* categories_;

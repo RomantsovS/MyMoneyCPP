@@ -114,6 +114,25 @@ TEST_F(AccountPickerModelTest, OnlyActiveAccounts) {
             u"EUR"_s);
 }
 
+// A refund of an expense goes to an account in its currency (ADR-0022).
+TEST_F(AccountPickerModelTest, CanBeLimitedToOneCurrency) {
+  AddCurrency(core::test::kUsd);
+  AddAccount("Card", kEur);
+  const core::Account dollars = AddAccount("Dollars", core::test::kUsd);
+
+  model_.setCurrencyCode(u"USD"_s);
+  model_.reload();
+
+  ASSERT_EQ(model_.rowCount({}), 1);
+  EXPECT_EQ(model_.data(model_.index(0), AccountPickerModel::kAccountIdRole)
+                .toLongLong(),
+            dollars.id.value());
+
+  model_.setCurrencyCode({});
+  model_.reload();
+  EXPECT_EQ(model_.rowCount({}), 2);
+}
+
 TEST(DateConvertTest, RoundTripsCalendarDates) {
   EXPECT_EQ(ToQDate(Date(2026, 10, 25)), QDate(2026, 10, 25));
   EXPECT_EQ(FromQDate(QDate(2024, 2, 29)), Date(2024, 2, 29));

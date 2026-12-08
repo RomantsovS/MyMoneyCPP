@@ -128,6 +128,8 @@ Page {
                 required property string amountText
                 required property string kind
                 required property string comment
+                required property string refundNote
+                required property bool overRefunded
 
                 width: ListView.view.width
 
@@ -142,13 +144,22 @@ Page {
                         }
                         Label {
                             text: row.amountText
-                            color: row.kind === "expense" ? Material.color(Material.Red) : row.kind === "income" ? Material.color(Material.Green) : Material.foreground
+                            color: row.kind === "expense" ? Material.color(Material.Red) : row.kind === "income" || row.kind === "refund" ? Material.color(Material.Green) : Material.foreground
                         }
                     }
                     Label {
                         visible: text !== ""
                         text: [row.account, row.comment].filter(part => part !== "").join(" · ")
                         opacity: 0.7
+                        elide: Label.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    // An expense with refunds (ADR-0022); orange when they
+                    // are more than the expense.
+                    Label {
+                        visible: row.refundNote !== ""
+                        text: row.refundNote
+                        color: row.overRefunded ? Material.color(Material.Orange) : Material.secondaryTextColor
                         elide: Label.ElideRight
                         Layout.fillWidth: true
                     }

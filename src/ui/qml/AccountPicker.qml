@@ -8,7 +8,8 @@ import QtQuick.Layouts
 
 import MyMoney.UI
 
-// The account picker (ADR-0017): the active accounts.
+// The account picker (ADR-0017): the active accounts; for a refund of an
+// expense only those in its currency (ADR-0022).
 Page {
     id: page
 
@@ -18,7 +19,10 @@ Page {
 
     title: page.target === "to" ? qsTr("To account") : qsTr("Account")
 
-    Component.onCompleted: AccountPickerModel.reload()
+    Component.onCompleted: {
+        AccountPickerModel.currencyCode = page.target === "to" ? "" : OperationEditor.requiredCurrencyCode;
+        AccountPickerModel.reload();
+    }
 
     header: ToolBar {
         RowLayout {
