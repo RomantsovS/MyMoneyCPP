@@ -128,11 +128,14 @@ emulators' data was seeded with the CLI for this (`Card`, `Credit card`, `Cash U
 `/data/local/tmp`, then (app stopped) `adb shell run-as io.github.romantsovs.mymoney cp
 /data/local/tmp/<file> files/mymoney.sqlite`.
 
-**Static analysis** (Qt Creator's LLVM 22), using the compile commands of a build folder:
+**Static analysis** with Visual Studio's LLVM 22, using the compile commands of a build folder.
+No version is pinned yet; the CI (when it comes) will decide. Qt Creator 21 ships LLVM 23,
+which reports more (e.g. `readability-trailing-comma`); keep new code clean under it too.
 
 ```bat
-C:\Qt\Tools\QtCreator\bin\clang\bin\clang-tidy.exe -p build\windows-noui-debug --quiet <file.cpp>
-C:\Qt\Tools\QtCreator\bin\clang\bin\clang-format.exe -i <files>
+set LLVM=C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\Llvm\x64\bin
+"%LLVM%\clang-tidy.exe" -p build\windows-noui-debug --quiet <file.cpp>
+"%LLVM%\clang-format.exe" -i <files>
 cmake --build --preset local-windows-debug --target mymoney_ui_qmllint
 ```
 

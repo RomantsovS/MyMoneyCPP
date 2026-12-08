@@ -59,8 +59,10 @@ CheckOptions:
   # We do not throw (ADR-0008). Exceptions the standard library may throw on
   # allocation failure or I/O, locale and formatting errors are fatal by design -
   # the same behaviour as with exceptions disabled - so they are not reported.
+  # filesystem_error is a system_error; libstdc++ throws it when a path cannot be
+  # converted (path::u8string), MSVC's library throws system_error there.
   # Format: unqualified type names, separated by commas.
-  bugprone-exception-escape.IgnoredExceptions: 'bad_alloc,bad_array_new_length,length_error,format_error,system_error,bad_cast'
+  bugprone-exception-escape.IgnoredExceptions: 'bad_alloc,bad_array_new_length,length_error,format_error,system_error,filesystem_error,bad_cast'
 
   # --- Google naming ---
   readability-identifier-naming.NamespaceCase: lower_case

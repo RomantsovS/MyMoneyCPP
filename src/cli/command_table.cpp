@@ -193,10 +193,13 @@ const CommandSpec* FindCommand(std::span<const std::string_view> words,
     const std::string name = count == 2 ? std::format("{} {}", words.front(),
                                                       *std::next(words.begin()))
                                         : std::string(words.front());
-    const auto it = std::ranges::find(kCommands, name, &CommandSpec::name);
-    if (it != kCommands.end()) {
-      *name_words = count;
-      return &*it;
+    // A loop, not std::ranges::find: the iterator of std::array is a pointer in
+    // libstdc++ and a class in MSVC, and clang-tidy wants different spellings.
+    for (const CommandSpec& command : kCommands) {
+      if (command.name == name) {
+        *name_words = count;
+        return &command;
+      }
     }
   }
   return nullptr;
@@ -307,7 +310,7 @@ RunResult Run(std::span<const std::string_view> arguments, Context& context) {
     return UsageError(parsed.error().message, GeneralHint());
   }
   std::variant<RunResult, MatchedCommand> prepared = Prepare(*parsed);
-  if (RunResult* finished = std::get_if<RunResult>(&prepared)) {
+  if (auto* finished = std::get_if<RunResult>(&prepared)) {
     return std::move(*finished);
   }
   return Execute(std::get<MatchedCommand>(prepared), context);
