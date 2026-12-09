@@ -81,22 +81,22 @@ Page {
 
             Button {
                 visible: JournalModel.accountId >= 0
-                text: JournalModel.accountName + "  ✕"
+                text: JournalModel.accountName + "  ×"
                 onClicked: JournalModel.accountId = -1
             }
             Button {
                 visible: JournalModel.personId >= 0
-                text: JournalModel.personName + "  ✕"
+                text: JournalModel.personName + "  ×"
                 onClicked: JournalModel.personId = -1
             }
             Button {
                 visible: JournalModel.categoryId >= 0
-                text: JournalModel.categoryName + "  ✕"
+                text: JournalModel.categoryName + "  ×"
                 onClicked: JournalModel.categoryId = -1
             }
             Button {
                 visible: JournalModel.searching
-                text: "\"" + JournalModel.commentText.trim() + "\"  ✕"
+                text: "\"" + JournalModel.commentText.trim() + "\"  ×"
                 onClicked: JournalModel.commentText = ""
             }
         }

@@ -599,7 +599,7 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   (`#id`) and `refund [--of ID]`.
 - **Decisions:** D30 ✔ — design in [ADR-0022](adr/0022-refunds.md).
 
-### M7d — People, debts and joint expenses
+### M7d — People, debts and joint expenses — ✅ done 2026-12-09
 - **Build:** a People catalogue; a debt account per person and currency, created on demand,
   shown in a People tab apart from your own money; lending, borrowing and repaying as
   transfers; joint expenses — an expense whose payer's account pays the total and whose
@@ -609,6 +609,14 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 - **Learn:** extending the ledger's shape rules (ADR-0006), report sums over movements.
 - **Done when:** a joint expense and a repayment give the same balances and debts as the old
   app.
+  ✔ On the emulator, all through the app: a 90.00 EUR *Groceries* expense on *Card* (110.00)
+  split equally with Anna and Boris (30.00 each, "Your share: 30.00"), then Anna paying back
+  30.00 from *Anna · EUR* (the picker's People section) to *Card*: *Card* 20.00, then 50.00;
+  the People tab shows Boris "owes you 30.00 EUR", Anna nothing, "Owed to you: 30.00 EUR"; the
+  journal note reads "your share 30.00 · Anna 30.00, Boris 30.00", and a tap on Boris shows
+  only the dinner. The back test got two People checks and passes on both emulators. Found on
+  the way: Android's font has no `✕`/`✎` (empty boxes, also the journal's filter chips since
+  M6) — now `×` and "Edit".
 - **Decisions:** D31 — design in [ADR-0023](adr/0023-people-debts-joint-expenses.md).
 
 ### M7e — Labels

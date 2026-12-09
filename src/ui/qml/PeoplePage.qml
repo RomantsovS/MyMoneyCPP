@@ -10,7 +10,7 @@ import MyMoney.UI
 
 // The People tab (ADR-0023): each person with what they owe you or you owe
 // them, per currency, and both totals in the display currency below. Tap a
-// person for their operations in the journal, ✎ to rename or archive them;
+// person for their operations in the journal, Edit to rename or archive them;
 // new people are added from the menu.
 Page {
     id: page
@@ -102,8 +102,9 @@ Page {
                         Layout.fillWidth: true
                     }
                 }
+                // A word, not "✎": Android's font has no dingbats.
                 ToolButton {
-                    text: "✎"
+                    text: qsTr("Edit")
                     // The pages keep the focus, where the back key is handled.
                     focusPolicy: Qt.NoFocus
                     onClicked: page.StackView.view.push(personForm, {

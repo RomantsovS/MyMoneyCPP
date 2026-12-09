@@ -159,3 +159,6 @@ report 0 warnings too (ADR-0016).
   accepted too, and the focus never stays on the window's root item (`Main.qml`).
 - Android draws the app edge to edge: controls outside the window's content (the footer tab
   bar) must take `SafeArea.margins` as padding themselves.
+- Android's font (Roboto) has no dingbats: `✕` and `✎` show as empty boxes there, though the
+  desktop shows them. Use `×` or a word; `‹ › ⋮ ≈ ⇄ → · …` are fine. Check new symbols on
+  the emulator.

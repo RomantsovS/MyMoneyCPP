@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Smoke test of the Android back handling (ADR-0016, ADR-0019, ADR-0021) on a
-    phone or an emulator, driven with adb.
+    Smoke test of the Android back handling (ADR-0016, ADR-0019, ADR-0021,
+    ADR-0023) on a phone or an emulator, driven with adb.
 
 .DESCRIPTION
-    Starts MyMoney, opens a menu, a sub-page, the Journal tab, the filter dialog
-    and the operation form, goes back from each one and checks where the app
-    lands; at the end two backs on Accounts must close the app. Nothing is
+    Starts MyMoney, opens a menu, a sub-page, the Journal tab, the filter dialog,
+    the operation form, the People tab and the person form, goes back from each
+    one and checks where the app lands; at the end two backs on Accounts must close the app. Nothing is
     saved or deleted: the app's data stays as it is.
 
     On an emulator it also asks the "Save anyway?" question (ADR-0021): a new
@@ -179,7 +179,8 @@ function Restart-App {
 }
 
 function Test-Accounts($ui) {
-    [bool](Find-Node $ui 'Accounts' -Top) -and -not (Find-Node $ui 'Journal' -Top)
+    [bool](Find-Node $ui 'Accounts' -Top) -and -not (Find-Node $ui 'Journal' -Top) -and
+        -not (Find-Node $ui 'People' -Top)
 }
 
 function Open-Journal {
@@ -187,15 +188,22 @@ function Open-Journal {
     Wait-Ui { param($ui) [bool](Find-Node $ui 'Journal' -Top) -and -not (Find-Node $ui 'Accounts' -Top) }
 }
 
-# Leaves the operation form: the first back may only close the keyboard.
-function Exit-OperationForm {
+function Open-People {
+    Invoke-TapText 'People' -Bottom
+    Wait-Ui { param($ui) [bool](Find-Node $ui 'People' -Top) -and -not (Find-Node $ui 'Accounts' -Top) }
+}
+
+# Leaves a form titled `$title`: the first back may only close the keyboard.
+function Exit-Form([string]$title) {
     $left = $false
     for ($i = 0; $i -lt 2 -and -not $left; $i++) {
         Send-Back
-        $left = Wait-Ui { param($ui) -not (Find-Node $ui 'New operation' -Top) } 3
+        $left = Wait-Ui { param($ui) -not (Find-Node $ui $title -Top) } 3
     }
     return $left
 }
+
+function Exit-OperationForm { Exit-Form 'New operation' }
 
 # On the category picker: the first category row below "+ New category". The
 # rows are ItemDelegates like "+ New category", so Qt reports them with the
@@ -290,6 +298,29 @@ function Invoke-Scenarios {
     $left = $opened -and (Exit-OperationForm)
     $ok = $left -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'Journal' -Top) }) -and (Test-Resumed)
     Add-Result 'operation form: back returns to Journal' $ok
+    if ($ok) {
+        Send-Back
+        $null = Wait-Ui { param($ui) Test-Accounts $ui }
+    } else {
+        Restart-App
+    }
+
+    # The People tab (ADR-0023): back to Accounts.
+    $opened = Open-People
+    Send-Back
+    $ok = $opened -and (Wait-Ui { param($ui) Test-Accounts $ui }) -and (Test-Resumed)
+    Add-Result 'People tab: back shows the Accounts page' $ok
+    if (-not $ok) { Restart-App }
+
+    # The person form (its name field has the focus): one page back. Its
+    # Save button tells it from the menu item "New person".
+    $opened = Open-People
+    Invoke-TapText $MenuGlyph -Top
+    Invoke-TapText 'New person'
+    $opened = $opened -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'New person' -Top) -and (Find-Node $ui 'Save' -Top) })
+    $left = $opened -and (Exit-Form 'New person')
+    $ok = $left -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'People' -Top) }) -and (Test-Resumed)
+    Add-Result 'person form: back returns to People' $ok
     if ($ok) {
         Send-Back
         $null = Wait-Ui { param($ui) Test-Accounts $ui }

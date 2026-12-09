@@ -288,7 +288,8 @@ Page {
                         onTextEdited: OperationEditor.setShareAmount(shareRow.index, text)
                     }
                     ToolButton {
-                        text: "✕"
+                        // "×", not "✕": Android's font has no dingbats.
+                        text: "×"
                         focusPolicy: Qt.NoFocus
                         onClicked: OperationEditor.removeShare(shareRow.index)
                     }
