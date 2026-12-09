@@ -41,6 +41,11 @@ struct Share {
   friend bool operator==(const Share&, const Share&) = default;
 };
 
+// "Split equally" (ADR-0023): `total` divided between you and `others`
+// people (at least one). Each of them gets the returned amount, rounded down
+// to the minor unit; the remainder is your share.
+[[nodiscard]] Money EqualShare(const Money& total, int others);
+
 // A well-formed operation that is not stored yet (ADR-0012).
 //
 // It can only be created by the factory functions below, which enforce the

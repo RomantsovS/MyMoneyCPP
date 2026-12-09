@@ -56,12 +56,14 @@ TEST(ParseArgumentsTest, RejectsOptionWithoutValue) {
   EXPECT_EQ(parsed.error().code, core::ErrorCode::kInvalidArgument);
 }
 
-TEST(ParseArgumentsTest, RejectsRepeatedOption) {
+TEST(ParseArgumentsTest, KeepsARepeatedOptionInOrder) {
+  // Whether the command allows it is decided by Prepare().
   const auto parsed =
-      Parse({"journal", "--from", "2026-01-01", "--from=2026-02-01"});
+      Parse({"expense", "--share", "Anna=30", "--share=Boris=20"});
 
-  ASSERT_FALSE(parsed.has_value());
-  EXPECT_EQ(parsed.error().code, core::ErrorCode::kInvalidArgument);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  EXPECT_EQ(parsed->options,
+            (Options{{"share", "Anna=30"}, {"share", "Boris=20"}}));
 }
 
 }  // namespace

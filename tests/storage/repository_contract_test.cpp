@@ -43,7 +43,7 @@ struct InMemoryRepositories {
   InMemoryCurrencyRepository currencies;
   InMemoryAccountRepository accounts;
   InMemoryCategoryRepository categories;
-  InMemoryOperationRepository operations{&categories};
+  InMemoryOperationRepository operations{&categories, &accounts};
   InMemoryPersonRepository persons{&accounts};
   InMemoryExchangeRateRepository rates{&currencies};
   InMemorySettingRepository settings;
@@ -469,6 +469,8 @@ TYPED_TEST(RepositoryContractTest, StoresAndLoadsAJointExpense) {
             (std::vector<Operation>{*stored}));
   EXPECT_EQ(operations.List({.category_id = food.id}),
             (std::vector<Operation>{*stored}));
+  EXPECT_EQ(operations.List({.person_id = boris.id}),
+            (std::vector<Operation>{*stored}));
   EXPECT_EQ(operations.SumMovements(card.id, std::nullopt), -9000);
   EXPECT_EQ(operations.SumMovements(anna_eur.id, std::nullopt), 3000);
 
@@ -480,6 +482,39 @@ TYPED_TEST(RepositoryContractTest, StoresAndLoadsAJointExpense) {
   ASSERT_TRUE(operations.Replace(stored->id, alone).has_value());
   EXPECT_EQ(operations.Get(stored->id)->draft, alone);
   EXPECT_EQ(operations.SumMovements(boris_eur.id, std::nullopt), 0);
+}
+
+// The person filter finds the operations on any of the person's debt
+// accounts, in every currency, and nothing else.
+TYPED_TEST(RepositoryContractTest, FiltersOperationsByPerson) {
+  auto& operations = this->repos_.operations;
+  const Account card = this->AddAccount("Card");
+  const Account dollars = this->AddAccount("Dollars", kUsd);
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Person anna = this->AddPerson("Anna");
+  const Person boris = this->AddPerson("Boris");
+  const Account anna_eur =
+      this->repos_.accounts.AddDebtAccount(anna.id, kEur).value();
+  const Account anna_usd =
+      this->repos_.accounts.AddDebtAccount(anna.id, kUsd).value();
+  const Account boris_eur =
+      this->repos_.accounts.AddDebtAccount(boris.id, kEur).value();
+  const auto add = [&](const Result<OperationDraft>& draft) {
+    return operations.Add(draft.value()).value();
+  };
+  const Operation lent = add(OperationDraft::Transfer(
+      Date(2026, 12, 1), card.id, Eur(1000), anna_eur.id, Eur(1000), ""));
+  add(OperationDraft::Transfer(Date(2026, 12, 2), card.id, Eur(500),
+                               boris_eur.id, Eur(500), ""));
+  const Operation repaid = add(OperationDraft::Transfer(
+      Date(2026, 12, 3), anna_usd.id, Usd(200), dollars.id, Usd(200), ""));
+  add(OperationDraft::Expense(Date(2026, 12, 4), card.id, food.id, Eur(300),
+                              ""));
+
+  EXPECT_EQ(operations.List({.person_id = anna.id}),
+            (std::vector<Operation>{lent, repaid}));
+  EXPECT_EQ(operations.List({.person_id = PersonId(999)}),
+            std::vector<Operation>{});
 }
 
 // --- Categories

@@ -25,6 +25,8 @@ constexpr std::string_view kProgram = "mymoney-cli";
 
 // Accepted by every command: --help shows its usage, --db is used by main.
 constexpr std::array<std::string_view, 2> kGlobalOptions{"help", "db"};
+// The options that may be given more than once (ADR-0023).
+constexpr std::array<std::string_view, 1> kRepeatableOptions{"share"};
 
 constexpr std::array<std::string_view, 0> kNone{};
 constexpr std::array<std::string_view, 1> kDigits{"digits"};
@@ -37,6 +39,12 @@ constexpr std::array<std::string_view, 1> kBelowZero{"below-zero"};
 constexpr std::array<std::string_view, 2> kCategoryOptions{"group", "kind"};
 constexpr std::array<std::string_view, 1> kKind{"kind"};
 constexpr std::array<std::string_view, 2> kOperationOptions{"date", "comment"};
+constexpr std::array<std::string_view, 4> kExpenseOptions{
+    "date",
+    "comment",
+    "share",
+    "split",
+};
 constexpr std::array<std::string_view, 4> kTransferOptions{
     "date",
     "comment",
@@ -52,6 +60,7 @@ constexpr std::array<std::string_view, 4> kRefundOptions{
 constexpr std::array<std::string_view, 3> kJournalOptions{"from", "to",
                                                           "account"};
 constexpr std::array<std::string_view, 2> kBalanceOptions{"date", "in"};
+constexpr std::array<std::string_view, 1> kIn{"in"};
 constexpr std::array<std::string_view, 1> kRates{"rates"};
 constexpr std::array<std::string_view, 3> kRateSetOptions{
     "quote",
@@ -61,7 +70,7 @@ constexpr std::array<std::string_view, 3> kRateSetOptions{
 constexpr std::array<std::string_view, 1> kQuote{"quote"};
 
 // clang-format off
-const std::array<CommandSpec, 19> kCommands{{
+const std::array<CommandSpec, 23> kCommands{{
     {.name = "currency add", .usage = "<CODE> --digits N",
      .description = "Add a currency, e.g. EUR with 2 decimal places",
      .min_arguments = 1, .max_arguments = 1,
@@ -127,11 +136,34 @@ const std::array<CommandSpec, 19> kCommands{{
      .min_arguments = 0, .max_arguments = 0,
      .options = kNone, .required_options = kNone,
      .handler = commands::CategoryList},
-    {.name = "expense", .usage = "<account> <category> <amount> [--date D] [--comment TEXT]",
-     .description = "Record money spent",
+    {.name = "person add", .usage = "<name>",
+     .description = "Add a person you lend to, borrow from or share bills with",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::PersonAdd,},
+    {.name = "person rename", .usage = "<name> <new name>",
+     .description = "Rename a person",
+     .min_arguments = 2, .max_arguments = 2,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::PersonRename,},
+    {.name = "person archive", .usage = "<name>",
+     .description = "Archive a person whose debts are all settled",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::PersonArchive,},
+    {.name = "people", .usage = "[--in CODE]",
+     .description = "Show who owes you and whom you owe (--in: also the totals converted)",
+     .min_arguments = 0, .max_arguments = 0,
+     .options = kIn, .required_options = kNone,
+     .handler = commands::People,},
+    {.name = "expense",
+     .usage = "<account> <category> <amount> [--share NAME=AMOUNT ... | --split NAME,NAME...] "
+              "[--date D] [--comment TEXT]",
+     .description = "Record money spent (--share, --split: a bill shared with people, "
+                    "who then owe you their part; --split divides it equally)",
      .min_arguments = 3, .max_arguments = 3,
-     .options = kOperationOptions, .required_options = kNone,
-     .handler = commands::Expense},
+     .options = kExpenseOptions, .required_options = kNone,
+     .handler = commands::Expense,},
     {.name = "income", .usage = "<account> <category> <amount> [--date D] [--comment TEXT]",
      .description = "Record money received",
      .min_arguments = 3, .max_arguments = 3,
@@ -140,7 +172,8 @@ const std::array<CommandSpec, 19> kCommands{{
     {.name = "transfer",
      .usage = "<from> <to> <amount> [--amount-in AMOUNT | --rate X] [--date D] [--comment TEXT]",
      .description = "Move money between accounts (between currencies: the amount received, "
-                    "or the rate X: 1 <from currency> = X <to currency>)",
+                    "or the rate X: 1 <from currency> = X <to currency>); @NAME or "
+                    "@NAME:CODE is a person: lending, borrowing, paying back",
      .min_arguments = 3, .max_arguments = 3,
      .options = kTransferOptions, .required_options = kNone,
      .handler = commands::Transfer},
@@ -152,7 +185,7 @@ const std::array<CommandSpec, 19> kCommands{{
      .min_arguments = 0, .max_arguments = 3,
      .options = kRefundOptions, .required_options = kNone,
      .handler = commands::Refund,},
-    {.name = "journal", .usage = "[--from D] [--to D] [--account NAME]",
+    {.name = "journal", .usage = "[--from D] [--to D] [--account NAME|@NAME|@NAME:CODE]",
      .description = "List operations, oldest first",
      .min_arguments = 0, .max_arguments = 0,
      .options = kJournalOptions, .required_options = kNone,
@@ -216,6 +249,16 @@ std::optional<std::string_view> CommandCall::Option(
   return it->second;
 }
 
+std::vector<std::string_view> CommandCall::OptionValues(
+    std::string_view name) const {
+  std::vector<std::string_view> values;
+  const auto [first, last] = options->equal_range(name);
+  for (auto it = first; it != last; ++it) {
+    values.emplace_back(it->second);
+  }
+  return values;
+}
+
 std::span<const CommandSpec> Commands() { return kCommands; }
 
 std::string HelpText() {
@@ -236,6 +279,9 @@ std::string HelpText() {
       "line\nnames it, unless the account has --below-zero allowed. So are "
       "refunds that\nadd up to more than their expense.\n"
       "Operations are named by the #id the journal shows.\n"
+      "People are written @NAME (in a transfer: a debt in the other account's "
+      "currency)\nor @NAME:CODE. A person's balance is what they owe you; "
+      "below zero, what you owe.\n"
       "--db FILE: the database to use (default: your user data folder).\n"
       "<command> --help shows the usage of one command.\n";
   return text;
@@ -279,6 +325,10 @@ std::variant<RunResult, MatchedCommand> Prepare(const ParsedArguments& parsed) {
       return UsageError(
           std::format("'{}' has no option --{}", spec->name, name),
           CommandUsage(*spec));
+    }
+    if (parsed.options.count(name) > 1 && !Contains(kRepeatableOptions, name)) {
+      return UsageError(std::format("option --{} is given twice", name),
+                        CommandUsage(*spec));
     }
   }
   for (const std::string_view required : spec->required_options) {

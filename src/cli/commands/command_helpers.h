@@ -11,12 +11,15 @@
 #include <vector>
 
 #include "cli/command_table.h"
+#include "cli/context.h"
+#include "core/account.h"
 #include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/repositories/currency_repository.h"
+#include "core/strong_id.h"
 
 namespace mymoney::cli::commands {
 
@@ -37,6 +40,40 @@ class MoneyText {
   core::CurrencyRepository* currencies_;
   std::map<core::CurrencyCode, int> digits_;
 };
+
+// The currency of --in, if given; it must be a known currency.
+[[nodiscard]] core::Result<std::optional<core::CurrencyCode>> TargetCurrency(
+    const Context& context, const CommandCall& call);
+
+// --- People's accounts (ADR-0023)
+
+// How the CLI names an account: its own name, or "Anna · EUR" for a
+// person's debt account.
+[[nodiscard]] core::Result<std::string> AccountLabel(
+    const Context& context, const core::Account& account);
+
+// The names of all accounts, your own and the people's (archived too).
+struct AccountNames {
+  std::map<core::AccountId, std::string> labels;   // as AccountLabel()
+  std::map<core::AccountId, std::string> persons;  // debt accounts: "Anna"
+};
+[[nodiscard]] core::Result<AccountNames> LoadAccountNames(
+    const Context& context);
+
+// "@Anna" or "@Anna:USD": a person, and maybe the currency of their account.
+struct PersonRef {
+  std::string_view name;
+  std::optional<core::CurrencyCode> currency;
+};
+// nullopt unless `text` starts with '@'. A ":XYZ" ending is a currency
+// only if it is a currency code; otherwise it is part of the name.
+[[nodiscard]] std::optional<PersonRef> ParsePersonRef(std::string_view text);
+
+// The note of a joint expense: "your share 30.00 · Anna 30.00, Boris
+// 30.00", with the names from `names.persons`; "" for any other operation.
+[[nodiscard]] core::Result<std::string> SharesNote(
+    const core::OperationDraft& draft, const AccountNames& names,
+    MoneyText& money);
 
 // The date given with --<name>, or `fallback` if the option is missing.
 [[nodiscard]] core::Result<std::chrono::year_month_day> DateOption(

@@ -28,6 +28,9 @@ struct CommandCall {
   // The value of --name, if given.
   [[nodiscard]] std::optional<std::string_view> Option(
       std::string_view name) const;
+  // Every value of an option that may be repeated (--share), in order.
+  [[nodiscard]] std::vector<std::string_view> OptionValues(
+      std::string_view name) const;
 };
 
 // A command returns its output as text; only main prints (ADR-0014).

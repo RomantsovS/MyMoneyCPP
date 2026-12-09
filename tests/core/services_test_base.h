@@ -62,7 +62,7 @@ class ServicesTestBase : public ::testing::Test {
   InMemoryCurrencyRepository currencies_;
   InMemoryAccountRepository accounts_;
   InMemoryCategoryRepository categories_;
-  InMemoryOperationRepository operations_{&categories_};
+  InMemoryOperationRepository operations_{&categories_, &accounts_};
   InMemoryPersonRepository persons_{&accounts_};
 
   AccountService account_service_{&currencies_, &accounts_};

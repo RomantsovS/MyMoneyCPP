@@ -36,6 +36,13 @@ core::Result<std::string> CategoryAdd(Context& context,
 core::Result<std::string> CategoryList(Context& context,
                                        const CommandCall& call);
 
+core::Result<std::string> PersonAdd(Context& context, const CommandCall& call);
+core::Result<std::string> PersonRename(Context& context,
+                                       const CommandCall& call);
+core::Result<std::string> PersonArchive(Context& context,
+                                        const CommandCall& call);
+core::Result<std::string> People(Context& context, const CommandCall& call);
+
 core::Result<std::string> Expense(Context& context, const CommandCall& call);
 core::Result<std::string> Income(Context& context, const CommandCall& call);
 core::Result<std::string> Transfer(Context& context, const CommandCall& call);

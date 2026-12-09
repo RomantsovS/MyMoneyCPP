@@ -145,6 +145,7 @@ report 0 warnings too (ADR-0016).
 ## Gotchas
 
 - PowerShell treats `12,50` as an array: quote such amounts (`"12,50"`) when running the CLI.
+  Quote people too (`'@Anna'`): an unquoted `@Anna` is splatting and passes nothing.
 - `mymoney-cli.exe` uses a UTF-8 manifest; `[Console]::OutputEncoding = [Text.Encoding]::UTF8`
   makes PowerShell show its Cyrillic output correctly.
 - Line endings are LF everywhere (`.gitattributes`).

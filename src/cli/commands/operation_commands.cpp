@@ -2,11 +2,13 @@
 
 #include <charconv>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <source_location>
 #include <string>
 #include <string_view>
@@ -26,6 +28,7 @@
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/rate_ratio.h"
 #include "core/repositories/operation_repository.h"
 #include "core/services/balance_service.h"
@@ -131,11 +134,13 @@ core::Result<Posted> PostAndWarn(const Context& context, MoneyText& money,
 core::Result<core::OperationDraft> SingleMovementDraft(
     core::OperationType type, std::chrono::year_month_day date,
     const core::Account& account, const core::Category& category,
-    const core::Money& amount, std::string comment) {
+    const core::Money& amount, std::string comment,
+    std::vector<core::Share> shares) {
   switch (type) {
     case core::OperationType::kExpense:
       return core::OperationDraft::Expense(date, account.id, category.id,
-                                           amount, std::move(comment));
+                                           amount, std::move(comment),
+                                           std::move(shares));
     case core::OperationType::kIncome:
       return core::OperationDraft::Income(date, account.id, category.id, amount,
                                           std::move(comment));
@@ -149,8 +154,94 @@ core::Result<core::OperationDraft> SingleMovementDraft(
                     std::source_location::current());
 }
 
+// A person named in --share or --split, with or without the '@' of
+// transfers, and their debt account in `currency` (created if needed).
+core::Result<core::Account> ShareAccount(Context& context,
+                                         std::string_view name,
+                                         core::CurrencyCode currency,
+                                         AccountNames& names) {
+  if (name.starts_with('@')) {
+    name.remove_prefix(1);
+  }
+  return context.persons->GetByName(name).and_then(
+      [&](const core::Person& person) {
+        return context.debt_service->DebtAccount(person.id, currency)
+            .transform([&](core::Account account) {
+              names.persons.insert_or_assign(account.id, person.name);
+              return account;
+            });
+      });
+}
+
+// The names in --split "Anna, Boris": split at commas, spaces trimmed.
+std::vector<std::string_view> SplitNames(std::string_view text) {
+  std::vector<std::string_view> names;
+  for (const auto part : std::views::split(text, ',')) {
+    std::string_view name(part.begin(), part.end());
+    while (name.starts_with(' ')) {
+      name.remove_prefix(1);
+    }
+    while (name.ends_with(' ')) {
+      name.remove_suffix(1);
+    }
+    names.push_back(name);
+  }
+  return names;
+}
+
+// The shares of a joint expense (ADR-0023): --share NAME=AMOUNT (repeated)
+// or --split NAME,NAME (equal parts, the rest is yours). Empty for a plain
+// expense. `names` gets the people's names for the note.
+core::Result<std::vector<core::Share>> ParseShares(Context& context,
+                                                   const CommandCall& call,
+                                                   const core::Money& total,
+                                                   MoneyText& money,
+                                                   AccountNames& names) {
+  const std::vector<std::string_view> given = call.OptionValues("share");
+  const std::optional<std::string_view> split = call.Option("split");
+  if (!given.empty() && split.has_value()) {
+    return core::MakeError(core::ErrorCode::kInvalidArgument,
+                           "give either --share or --split, not both");
+  }
+  std::vector<core::Share> shares;
+  for (const std::string_view share : given) {
+    const std::size_t equals = share.rfind('=');
+    if (equals == std::string_view::npos) {
+      return core::MakeError(
+          core::ErrorCode::kInvalidArgument,
+          std::format("--share '{}' needs NAME=AMOUNT, e.g. --share Anna=30",
+                      share));
+    }
+    const core::Result<core::Money> amount =
+        money.Parse(share.substr(equals + 1), total.currency());
+    if (!amount) {
+      return std::unexpected(amount.error());
+    }
+    const core::Result<core::Account> account =
+        ShareAccount(context, share.substr(0, equals), total.currency(), names);
+    if (!account) {
+      return std::unexpected(account.error());
+    }
+    shares.push_back({.account_id = account->id, .amount = *amount});
+  }
+  if (split.has_value()) {
+    const std::vector<std::string_view> people = SplitNames(*split);
+    const core::Money each =
+        core::EqualShare(total, static_cast<int>(people.size()));
+    for (const std::string_view name : people) {
+      const core::Result<core::Account> account =
+          ShareAccount(context, name, total.currency(), names);
+      if (!account) {
+        return std::unexpected(account.error());
+      }
+      shares.push_back({.account_id = account->id, .amount = each});
+    }
+  }
+  return shares;
+}
+
 // expense, income and refund without --of: <account> <category> <amount>
-// [--date] [--comment].
+// [--date] [--comment]; an expense also [--share]... or [--split].
 core::Result<std::string> AddSingleMovement(Context& context,
                                             const CommandCall& call,
                                             core::OperationType type) {
@@ -179,19 +270,33 @@ core::Result<std::string> AddSingleMovement(Context& context,
     return std::unexpected(date.error());
   }
   const bool expense = type == core::OperationType::kExpense;
-  return SingleMovementDraft(type, *date, *account, *category, *amount,
-                             std::string(call.Option("comment").value_or("")))
-      .and_then([&](const core::OperationDraft& valid) {
-        return PostAndWarn(context, money, valid);
-      })
+  AccountNames names;
+  const core::Result<std::vector<core::Share>> shares =
+      expense ? ParseShares(context, call, *amount, money, names)
+              : core::Result<std::vector<core::Share>>();
+  if (!shares) {
+    return std::unexpected(shares.error());
+  }
+  const core::Result<core::OperationDraft> draft = SingleMovementDraft(
+      type, *date, *account, *category, *amount,
+      std::string(call.Option("comment").value_or("")), *shares);
+  if (!draft) {
+    return std::unexpected(draft.error());
+  }
+  const core::Result<std::string> note = SharesNote(*draft, names, money);
+  if (!note) {
+    return std::unexpected(note.error());
+  }
+  return PostAndWarn(context, money, *draft)
       .and_then([&](const Posted& posted) {
         return money.Format(*amount).transform(
             [&](const std::string& amount_text) {
-              return std::format("Added {} #{}: {} {} '{}' ({}) on {}.\n",
+              return std::format("Added {} #{}: {} {} '{}' ({}) on {}{}.\n",
                                  OperationTypeName(type), posted.id.value(),
                                  amount_text, expense ? "from" : "to",
                                  account->name, category->name,
-                                 core::FormatDate(*date)) +
+                                 core::FormatDate(*date),
+                                 note->empty() ? "" : "; " + *note) +
                      posted.warnings;
             });
       });
@@ -351,14 +456,78 @@ core::Result<core::Money> AmountAtRate(MoneyText& money, std::string_view text,
   return core::Money(*amount_in, to);
 }
 
+// One side of a transfer: the account and how the CLI names it.
+struct Side {
+  core::Account account;
+  std::string label;
+};
+
+// A transfer side: your account by name, or a person's debt account
+// (ADR-0023): "@Anna:USD", or "@Anna" in `other` - the other side's
+// currency. The debt account is created if needed.
+core::Result<Side> TransferSide(Context& context, std::string_view text,
+                                std::optional<core::CurrencyCode> other) {
+  const std::optional<PersonRef> person = ParsePersonRef(text);
+  if (!person.has_value()) {
+    return context.accounts->GetByName(text).transform(
+        [](core::Account account) {
+          std::string label = account.name;
+          return Side{.account = std::move(account), .label = std::move(label)};
+        });
+  }
+  const std::optional<core::CurrencyCode> currency =
+      person->currency.has_value() ? person->currency : other;
+  if (!currency.has_value()) {
+    return core::MakeError(
+        core::ErrorCode::kInvalidArgument,
+        std::format("give the currency of the debt: @{}:CODE", person->name));
+  }
+  return context.persons->GetByName(person->name)
+      .and_then([&](const core::Person& found) {
+        return context.debt_service->DebtAccount(found.id, *currency);
+      })
+      .and_then([&](core::Account account) {
+        return AccountLabel(context, account).transform([&](std::string label) {
+          return Side{.account = std::move(account), .label = std::move(label)};
+        });
+      });
+}
+
+// Both sides of a transfer. "@Anna" takes the other side's currency, so
+// that side is looked up first.
+core::Result<std::pair<Side, Side>> TransferSides(Context& context,
+                                                  std::string_view from_text,
+                                                  std::string_view to_text) {
+  const std::optional<PersonRef> from_person = ParsePersonRef(from_text);
+  const bool from_first =
+      !from_person.has_value() || from_person->currency.has_value();
+  if (from_first) {
+    return TransferSide(context, from_text, std::nullopt)
+        .and_then([&](Side from) {
+          return TransferSide(context, to_text, from.account.currency)
+              .transform([&](Side to) {
+                return std::pair{std::move(from), std::move(to)};
+              });
+        });
+  }
+  return TransferSide(context, to_text, std::nullopt).and_then([&](Side to) {
+    return TransferSide(context, from_text, to.account.currency)
+        .transform([&](Side from) {
+          return std::pair{std::move(from), std::move(to)};
+        });
+  });
+}
+
 // The received amount of a transfer. Between currencies it is independent
 // (ADR-0006): given with --amount-in, or calculated with --rate (ADR-0021).
 // In one currency it is the amount sent.
 core::Result<core::Money> ReceivedAmount(MoneyText& money,
                                          const CommandCall& call,
-                                         const core::Account& from,
-                                         const core::Account& to,
+                                         const Side& from_side,
+                                         const Side& to_side,
                                          const core::Money& amount_out) {
+  const core::Account& from = from_side.account;
+  const core::Account& to = to_side.account;
   const std::optional<std::string_view> amount_in = call.Option("amount-in");
   const std::optional<std::string_view> rate = call.Option("rate");
   if (amount_in && rate) {
@@ -374,7 +543,7 @@ core::Result<core::Money> ReceivedAmount(MoneyText& money,
           core::ErrorCode::kInvalidArgument,
           std::format("'{}' and '{}' are both in {}: --rate is only for "
                       "transfers between currencies",
-                      from.name, to.name, to.currency.code()));
+                      from_side.label, to_side.label, to.currency.code()));
     }
     return amount_out;
   }
@@ -385,7 +554,7 @@ core::Result<core::Money> ReceivedAmount(MoneyText& money,
       core::ErrorCode::kInvalidArgument,
       std::format("'{}' is in {} and '{}' in {}: give the received amount "
                   "with --amount-in or the rate with --rate",
-                  from.name, from.currency.code(), to.name,
+                  from_side.label, from.currency.code(), to_side.label,
                   to.currency.code()));
 }
 
@@ -400,18 +569,15 @@ core::Result<std::string> Income(Context& context, const CommandCall& call) {
 }
 
 // transfer <from> <to> <amount> [--amount-in AMOUNT | --rate X] [--date]
-// [--comment]
+// [--comment]; a side may be a person: @Anna or @Anna:USD (ADR-0023).
 core::Result<std::string> Transfer(Context& context, const CommandCall& call) {
-  const core::Result<core::Account> from =
-      context.accounts->GetByName(call.arguments.at(0));
-  if (!from) {
-    return std::unexpected(from.error());
+  const core::Result<std::pair<Side, Side>> sides =
+      TransferSides(context, call.arguments.at(0), call.arguments.at(1));
+  if (!sides) {
+    return std::unexpected(sides.error());
   }
-  const core::Result<core::Account> to =
-      context.accounts->GetByName(call.arguments.at(1));
-  if (!to) {
-    return std::unexpected(to.error());
-  }
+  const core::Account* const from = &sides->first.account;
+  const core::Account* const to = &sides->second.account;
   MoneyText money(context.currencies);
   const core::Result<core::Money> amount_out =
       money.Parse(call.arguments.at(2), from->currency);
@@ -420,7 +586,7 @@ core::Result<std::string> Transfer(Context& context, const CommandCall& call) {
   }
 
   const core::Result<core::Money> amount_in =
-      ReceivedAmount(money, call, *from, *to, *amount_out);
+      ReceivedAmount(money, call, sides->first, sides->second, *amount_out);
   if (!amount_in) {
     return std::unexpected(amount_in.error());
   }
@@ -452,8 +618,8 @@ core::Result<std::string> Transfer(Context& context, const CommandCall& call) {
                 : std::format(" ({})", *in_text);
         return std::format(
                    "Added transfer #{}: {} from '{}' to '{}'{} on {}.\n",
-                   posted.id.value(), *out_text, from->name, to->name, received,
-                   core::FormatDate(*date)) +
+                   posted.id.value(), *out_text, sides->first.label,
+                   sides->second.label, received, core::FormatDate(*date)) +
                posted.warnings;
       });
 }

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <format>
 #include <optional>
 #include <source_location>
@@ -12,6 +14,8 @@
 #include <vector>
 
 #include "cli/command_table.h"
+#include "cli/context.h"
+#include "core/account.h"
 #include "core/amount_text.h"
 #include "core/check.h"
 #include "core/currency.h"
@@ -20,9 +24,105 @@
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/repositories/currency_repository.h"
+#include "core/strong_id.h"
 
 namespace mymoney::cli::commands {
+
+core::Result<std::string> AccountLabel(const Context& context,
+                                       const core::Account& account) {
+  if (!account.person_id.has_value()) {
+    return account.name;
+  }
+  return context.persons->Get(*account.person_id)
+      .transform([&](const core::Person& person) {
+        return std::format("{} · {}", person.name, account.currency.code());
+      });
+}
+
+core::Result<AccountNames> LoadAccountNames(const Context& context) {
+  AccountNames names;
+  const core::Result<std::vector<core::Account>> own = context.accounts->List();
+  if (!own) {
+    return std::unexpected(own.error());
+  }
+  for (const core::Account& account : *own) {
+    names.labels.emplace(account.id, account.name);
+  }
+  const core::Result<std::vector<core::Person>> persons =
+      context.persons->List();
+  if (!persons) {
+    return std::unexpected(persons.error());
+  }
+  std::map<core::PersonId, std::string> person_names;
+  for (const core::Person& person : *persons) {
+    person_names.emplace(person.id, person.name);
+  }
+  return context.accounts->ListDebtAccounts().transform(
+      [&](const std::vector<core::Account>& debts) {
+        for (const core::Account& account : debts) {
+          const std::string& name = person_names.at(*account.person_id);
+          names.labels.emplace(
+              account.id,
+              std::format("{} · {}", name, account.currency.code()));
+          names.persons.emplace(account.id, name);
+        }
+        return std::move(names);
+      });
+}
+
+std::optional<PersonRef> ParsePersonRef(std::string_view text) {
+  if (!text.starts_with('@')) {
+    return std::nullopt;
+  }
+  text.remove_prefix(1);
+  if (const std::size_t colon = text.rfind(':');
+      colon != std::string_view::npos) {
+    if (const core::Result<core::CurrencyCode> currency =
+            core::CurrencyCode::Parse(text.substr(colon + 1))) {
+      return PersonRef{.name = text.substr(0, colon), .currency = *currency};
+    }
+  }
+  return PersonRef{.name = text, .currency = std::nullopt};
+}
+
+core::Result<std::string> SharesNote(const core::OperationDraft& draft,
+                                     const AccountNames& names,
+                                     MoneyText& money) {
+  if (!draft.has_shares()) {
+    return std::string();
+  }
+  const core::Money total = -draft.movements().front().amount;
+  return money.Digits(total.currency()).transform([&](int digits) {
+    std::int64_t yours = total.minor_units();
+    std::string others;
+    for (const core::Share& share : draft.shares()) {
+      yours -= share.amount.minor_units();
+      others +=
+          std::format("{}{} {}", others.empty() ? "" : ", ",
+                      names.persons.at(share.account_id),
+                      core::FormatAmount(share.amount.minor_units(), digits));
+    }
+    return std::format("your share {} · {}", core::FormatAmount(yours, digits),
+                       others);
+  });
+}
+
+core::Result<std::optional<core::CurrencyCode>> TargetCurrency(
+    const Context& context, const CommandCall& call) {
+  const std::optional<std::string_view> text = call.Option("in");
+  if (!text.has_value()) {
+    return std::nullopt;
+  }
+  return core::CurrencyCode::Parse(*text)
+      .and_then([&](core::CurrencyCode code) {
+        return context.currencies->Get(code);
+      })
+      .transform([](const core::Currency& currency) {
+        return std::optional(currency.code());
+      });
+}
 
 MoneyText::MoneyText(core::CurrencyRepository* currencies)
     : currencies_(currencies) {

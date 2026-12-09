@@ -211,6 +211,14 @@ TEST(OperationDraftTest, SharesMayTakeTheWholeExpense) {
   EXPECT_TRUE(draft.has_value());
 }
 
+TEST(OperationDraftTest, EqualShareRoundsDownForTheOthers) {
+  EXPECT_EQ(EqualShare(Eur(9000), 2), Eur(3000));
+  // 100.00 between three: the others 33.33 each, your share 33.34.
+  EXPECT_EQ(EqualShare(Eur(10000), 2), Eur(3333));
+  EXPECT_EQ(EqualShare(Eur(1), 1), Eur(0));
+  EXPECT_EQ(EqualShare(Usd(10001), 1), Usd(5000));
+}
+
 TEST(OperationDraftTest, RejectsBadShares) {
   struct Case {
     const char* what;

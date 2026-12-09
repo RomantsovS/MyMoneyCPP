@@ -25,6 +25,7 @@
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/repositories/operation_repository.h"
 #include "core/services/conversion_service.h"
 #include "core/strong_id.h"
@@ -34,17 +35,15 @@ namespace {
 
 // Names for the ids an operation refers to.
 struct Names {
-  std::map<core::AccountId, std::string> accounts;
+  AccountNames accounts;  // people's debt accounts too (ADR-0023)
   std::map<core::CategoryId, std::string> categories;
 };
 
 core::Result<Names> LoadNames(Context& context) {
   Names names;
-  return context.accounts->List()
-      .and_then([&](const std::vector<core::Account>& accounts) {
-        for (const core::Account& account : accounts) {
-          names.accounts.emplace(account.id, account.name);
-        }
+  return LoadAccountNames(context)
+      .and_then([&](AccountNames accounts) {
+        names.accounts = std::move(accounts);
         return context.categories->List();
       })
       .transform([&](const std::vector<core::Category>& categories) {
@@ -134,11 +133,11 @@ core::Result<std::vector<std::string>> JournalRow(
     const RefundedTotals& refunded, MoneyText& money) {
   const core::OperationDraft& draft = operation.draft;
   const core::Movement& first = draft.movements().front();
-  std::string accounts = names.accounts.at(first.account_id);
+  std::string accounts = names.accounts.labels.at(first.account_id);
   if (draft.type() == core::OperationType::kTransfer) {
-    accounts =
-        std::format("{} → {}", accounts,
-                    names.accounts.at(draft.movements().back().account_id));
+    accounts = std::format(
+        "{} → {}", accounts,
+        names.accounts.labels.at(draft.movements().back().account_id));
   }
   const std::optional<core::CategoryId> category_id = first.category_id;
   std::string category =
@@ -148,8 +147,17 @@ core::Result<std::vector<std::string>> JournalRow(
   if (!amount) {
     return std::unexpected(amount.error());
   }
+  // A joint expense cannot have linked refunds (ADR-0023): one note at most.
+  const core::Result<std::string> shares =
+      SharesNote(draft, names.accounts, money);
+  if (!shares) {
+    return std::unexpected(shares.error());
+  }
   return RefundNote(operation, refunded, money)
       .transform([&](std::string note) {
+        if (note.empty()) {
+          note = *shares;
+        }
         return std::vector<std::string>{
             std::format("#{}", operation.id.value()),
             core::FormatDate(draft.date()),
@@ -163,9 +171,31 @@ core::Result<std::vector<std::string>> JournalRow(
       });
 }
 
+// The account filter of the journal: an account by name, a person
+// ("@Anna": all their debt accounts) or one of their accounts ("@Anna:USD").
+core::Status SetAccountFilter(Context& context, std::string_view text,
+                              core::OperationFilter& filter) {
+  const std::optional<PersonRef> ref = ParsePersonRef(text);
+  if (!ref.has_value()) {
+    return context.accounts->GetByName(text).transform(
+        [&](const core::Account& account) { filter.account_id = account.id; });
+  }
+  return context.persons->GetByName(ref->name).and_then(
+      [&](const core::Person& person) -> core::Status {
+        if (!ref->currency.has_value()) {
+          filter.person_id = person.id;
+          return {};
+        }
+        return context.accounts->GetDebtAccount(person.id, *ref->currency)
+            .transform([&](const core::Account& account) {
+              filter.account_id = account.id;
+            });
+      });
+}
+
 }  // namespace
 
-// journal [--from D] [--to D] [--account NAME]
+// journal [--from D] [--to D] [--account NAME|@NAME|@NAME:CODE]
 core::Result<std::string> Journal(Context& context, const CommandCall& call) {
   core::OperationFilter filter;
   const auto from = OptionalDateOption(call, "from");
@@ -175,13 +205,11 @@ core::Result<std::string> Journal(Context& context, const CommandCall& call) {
   }
   filter.from = *from;
   filter.to = *to;
-  if (const std::optional<std::string_view> name = call.Option("account")) {
-    const core::Result<core::Account> account =
-        context.accounts->GetByName(*name);
-    if (!account) {
-      return std::unexpected(account.error());
+  if (const std::optional<std::string_view> account = call.Option("account")) {
+    if (core::Status status = SetAccountFilter(context, *account, filter);
+        !status) {
+      return std::unexpected(std::move(status).error());
     }
-    filter.account_id = account->id;
   }
 
   const core::Result<Names> names = LoadNames(context);
@@ -256,22 +284,6 @@ core::Status AddTotals(const std::map<core::CurrencyCode, core::Money>& totals,
     table.AddRow({std::format("Total {}", currency.code()), *text});
   }
   return {};
-}
-
-// The currency of --in, if given; it must be a known currency.
-core::Result<std::optional<core::CurrencyCode>> TargetCurrency(
-    const Context& context, const CommandCall& call) {
-  const std::optional<std::string_view> text = call.Option("in");
-  if (!text.has_value()) {
-    return std::nullopt;
-  }
-  return core::CurrencyCode::Parse(*text)
-      .and_then([&](core::CurrencyCode code) {
-        return context.currencies->Get(code);
-      })
-      .transform([](const core::Currency& currency) {
-        return std::optional(currency.code());
-      });
 }
 
 // The "≈ Total in XXX" row: every currency's total converted with the latest

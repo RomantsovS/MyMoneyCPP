@@ -153,12 +153,40 @@ The journal shows how much of an expense came back:
 Refunds that add up to more than their expense are saved with a warning line, like a
 balance below zero.
 
+### People and debts
+
+People you lend to, borrow from or share bills with (ADR-0023) have a debt account per
+currency, written `@Anna` or `@Anna:USD`. Its balance is what they owe you; below zero, what
+you owe them. Lending and paying back are transfers; `@Anna` alone is a debt in the other
+account's currency:
+
+```
+mymoney-cli person add Anna
+mymoney-cli transfer "Card EUR" '@Anna' 100               # you lend Anna 100.00 EUR
+mymoney-cli transfer '@Anna:USD' "Cash USD" 20             # she pays back in dollars
+```
+
+A shared bill is a joint expense: the account pays the total, each person's share becomes
+their debt, and the category counts only your share. `--split` divides it equally (the
+others' parts rounded down, the rest is yours):
+
+```
+mymoney-cli expense "Card EUR" Restaurants 90 --split "Anna,Boris"
+mymoney-cli expense "Card EUR" Groceries 50 --share Anna=20 --share Boris=10
+mymoney-cli people                     # who owes you, whom you owe; --in EUR: the totals
+mymoney-cli journal --account '@Anna'  # everything with Anna, in all currencies
+```
+
+A joint expense cannot be refunded with `--of`: refund your share without a link and
+settle the debts with transfers. `person archive` needs all of the person's debts at zero.
+
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and
 `~/.local/share/MyMoney/mymoney.sqlite` on Linux; `--db FILE` uses another one.
 
 **PowerShell:** quote amounts written with a comma — `"12,50"`. Unquoted, PowerShell
-treats the comma as its array operator and passes `12` and `50` as two arguments.
+treats the comma as its array operator and passes `12` and `50` as two arguments. Quote
+people too — `'@Anna'`: unquoted, `@Anna` is PowerShell's splatting and passes nothing.
 
 ## Requirements
 

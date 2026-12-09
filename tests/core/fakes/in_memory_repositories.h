@@ -459,9 +459,11 @@ class InMemoryCategoryRepository final : public CategoryRepository {
 class InMemoryOperationRepository final : public OperationRepository {
  public:
   // Like the database, the fake knows the categories: it refuses movements on
-  // groups. `categories` is not owned and must outlive the fake.
-  explicit InMemoryOperationRepository(InMemoryCategoryRepository* categories)
-      : categories_(categories) {}
+  // groups. It knows the accounts for the person filter. Neither is owned;
+  // both must outlive the fake.
+  InMemoryOperationRepository(InMemoryCategoryRepository* categories,
+                              InMemoryAccountRepository* accounts)
+      : categories_(categories), accounts_(accounts) {}
 
   Result<Operation> Add(const OperationDraft& draft) override {
     if (Status status = CheckNoGroups(draft).and_then(
@@ -546,6 +548,13 @@ class InMemoryOperationRepository final : public OperationRepository {
         continue;
       }
       if (filter.refund_of && draft.refund_of() != filter.refund_of) {
+        continue;
+      }
+      if (filter.person_id &&
+          std::ranges::none_of(draft.movements(), [&](const Movement& m) {
+            const Result<Account> account = accounts_->Get(m.account_id);
+            return account && account->person_id == filter.person_id;
+          })) {
         continue;
       }
       result.push_back(operation);
@@ -727,6 +736,7 @@ class InMemoryOperationRepository final : public OperationRepository {
   }
 
   InMemoryCategoryRepository* categories_;
+  InMemoryAccountRepository* accounts_;
   std::int64_t next_id_ = 1;
   std::vector<Operation> operations_;
 };

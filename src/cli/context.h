@@ -8,11 +8,14 @@
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/exchange_rate_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/services/account_service.h"
 #include "core/services/balance_service.h"
 #include "core/services/category_service.h"
 #include "core/services/conversion_service.h"
+#include "core/services/debt_service.h"
 #include "core/services/operation_service.h"
+#include "core/services/person_service.h"
 #include "core/services/rate_service.h"
 #include "core/services/rate_update_service.h"
 #include "core/services/refund_service.h"
@@ -30,6 +33,7 @@ struct Context {
   core::CategoryRepository* categories;
   core::OperationRepository* operations;
   core::ExchangeRateRepository* rates;
+  core::PersonRepository* persons;
 
   core::AccountService* account_service;
   core::CategoryService* category_service;
@@ -39,6 +43,8 @@ struct Context {
   core::RateService* rate_service;
   core::RateUpdateService* rate_update_service;
   core::RefundService* refund_service;
+  core::PersonService* person_service;
+  core::DebtService* debt_service;
 
   // "Today" for commands without --date; injected so tests are repeatable.
   std::chrono::year_month_day today;
@@ -53,6 +59,7 @@ inline Context MakeContext(storage::AppServices& app,
       .categories = app.categories(),
       .operations = app.operations(),
       .rates = app.rates(),
+      .persons = app.persons(),
       .account_service = app.account_service(),
       .category_service = app.category_service(),
       .operation_service = app.operation_service(),
@@ -61,6 +68,8 @@ inline Context MakeContext(storage::AppServices& app,
       .rate_service = app.rate_service(),
       .rate_update_service = app.rate_update_service(),
       .refund_service = app.refund_service(),
+      .person_service = app.person_service(),
+      .debt_service = app.debt_service(),
       .today = today,
   };
 }

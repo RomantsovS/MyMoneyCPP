@@ -47,10 +47,7 @@ core::Result<ParsedArguments> ParseArguments(
       value = *++it;  // the next argument is the value
     }
 
-    if (!parsed.options.emplace(std::string(name), std::string(value)).second) {
-      return core::MakeError(core::ErrorCode::kInvalidArgument,
-                             std::format("option --{} is given twice", name));
-    }
+    parsed.options.emplace(std::string(name), std::string(value));
   }
   return parsed;
 }

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/check.h"
 #include "core/error.h"
 #include "core/money.h"
 #include "core/strong_id.h"
@@ -127,6 +128,11 @@ Result<OperationDraft> OperationDraft::Expense(std::chrono::year_month_day date,
         return OperationDraft(date, OperationType::kExpense, std::move(comment),
                               std::move(movements), std::nullopt);
       });
+}
+
+Money EqualShare(const Money& total, int others) {
+  Check(others >= 1, "EqualShare needs at least one other person");
+  return {total.minor_units() / (others + 1), total.currency()};
 }
 
 std::vector<Share> OperationDraft::shares() const {

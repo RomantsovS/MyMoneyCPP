@@ -4,6 +4,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <ios>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -426,6 +427,9 @@ TEST_F(CliTest, UsageErrorsExitWithTwo) {
            {"rate", "list", "USD", "EUR"},
            {"rate", "import"},
            {"refund", "Card", "Food", "5", "extra"},
+           {"journal", "--from", "2026-01-01", "--from", "2026-02-01"},
+           {"people", "Anna"},
+           {"person", "rename", "Anna"},
        }) {
     const RunResult result = Run(arguments);
     EXPECT_EQ(result.exit_code, kExitUsage) << result.error;
@@ -608,6 +612,159 @@ TEST_F(CliRatesTest, RateRuleViolationsSayWhy) {
   EXPECT_EQ(Run({"currency", "set", "USDT", "--rates", "cbr"}).error,
             "error: the rates of RUB lead back to USDT: a rate of USDT in RUB "
             "would form a cycle\n");
+}
+
+// --- People and debts (ADR-0023)
+
+class CliPeopleTest : public CliTest {
+ protected:
+  CliPeopleTest() {
+    AddExampleData();
+    // No below-zero warnings: the accounts start empty.
+    Ok({"account", "set", "Card EUR", "--below-zero", "allowed"});
+    Ok({"account", "set", "Cash EUR", "--below-zero", "allowed"});
+    Ok({"person", "add", "Anna"});
+    Ok({"person", "add", "Boris"});
+  }
+};
+
+TEST_F(CliPeopleTest, LendingAndBorrowingAreTransfers) {
+  EXPECT_EQ(Ok({"people"}),
+            "Anna   no debts\n"
+            "Boris  no debts\n"
+            "No debts.\n");
+  // @Anna is a debt in the other account's currency.
+  EXPECT_EQ(Ok({"transfer", "Card EUR", "@Anna", "100"}),
+            "Added transfer #1: 100.00 EUR from 'Card EUR' to 'Anna · EUR' on "
+            "2026-10-18.\n");
+  EXPECT_EQ(Ok({"transfer", "@Anna", "Cash EUR", "40"}),
+            "Added transfer #2: 40.00 EUR from 'Anna · EUR' to 'Cash EUR' on "
+            "2026-10-18.\n");
+  // Boris lends you dollars: you owe him.
+  EXPECT_EQ(Ok({"transfer", "@Boris:USD", "Наличные USD", "20"}),
+            "Added transfer #3: 20.00 USD from 'Boris · USD' to 'Наличные USD' "
+            "on 2026-10-18.\n");
+
+  EXPECT_EQ(Ok({"people"}),
+            "Anna   owes you  60.00 EUR\n"
+            "Boris  you owe   20.00 USD\n"
+            "Owed to you: 60.00 EUR\n"
+            "You owe: 20.00 USD\n");
+  // Own accounts and their totals stay as they were.
+  EXPECT_EQ(Ok({"balance"}),
+            "Card EUR      -100.00 EUR\n"
+            "Cash EUR        40.00 EUR\n"
+            "Наличные USD    20.00 USD\n"
+            "Total EUR      -60.00 EUR\n"
+            "Total USD       20.00 USD\n");
+}
+
+TEST_F(CliPeopleTest, SharedBillsAreJointExpenses) {
+  EXPECT_EQ(Ok({"expense", "Card EUR", "Restaurants", "100", "--split",
+                "Anna, Boris", "--comment", "dinner"}),
+            "Added expense #1: 100.00 EUR from 'Card EUR' (Restaurants) on "
+            "2026-10-18; your share 33.34 · Anna 33.33, Boris 33.33.\n");
+  EXPECT_EQ(Ok({"expense", "Cash EUR", "Groceries", "50", "--share", "Boris=20",
+                "--share", "@Anna=10,5"}),
+            "Added expense #2: 50.00 EUR from 'Cash EUR' (Groceries) on "
+            "2026-10-18; your share 19.50 · Boris 20.00, Anna 10.50.\n");
+  Ok({"transfer", "@Anna", "Card EUR", "43.83", "--date", "2026-10-20"});
+
+  EXPECT_EQ(Ok({"journal"}),
+            "#1  2026-10-18  expense   Card EUR               Restaurants  "
+            "-100.00 EUR  your share 33.34 · Anna 33.33, Boris 33.33  dinner\n"
+            "#2  2026-10-18  expense   Cash EUR               Groceries     "
+            "-50.00 EUR  your share 19.50 · Boris 20.00, Anna 10.50\n"
+            "#3  2026-10-20  transfer  Anna · EUR → Card EUR                 "
+            "43.83 EUR\n");
+  EXPECT_EQ(Ok({"journal", "--account", "@Boris"}).substr(0, 8), "#1  2026");
+  EXPECT_EQ(Ok({"people"}),
+            "Anna   no debts\n"
+            "Boris  owes you  53.33 EUR\n"
+            "Owed to you: 53.33 EUR\n");
+}
+
+TEST_F(CliPeopleTest, JournalFiltersByPerson) {
+  Ok({"transfer", "Card EUR", "@Anna", "10"});
+  Ok({"transfer", "Наличные USD", "@Anna", "5"});
+  Ok({"transfer", "Card EUR", "@Boris", "7"});
+
+  const auto ids = [&](std::string_view account) {
+    const std::string journal = Ok({"journal", "--account", account});
+    std::string result;
+    for (const auto line : std::views::split(journal, '\n')) {
+      if (!line.empty()) {
+        result += std::string_view(line.begin(), line.end()).substr(0, 2);
+      }
+    }
+    return result;
+  };
+  EXPECT_EQ(ids("@Anna"), "#1#2");
+  EXPECT_EQ(ids("@Anna:USD"), "#2");
+  EXPECT_EQ(ids("Card EUR"), "#1#3");
+}
+
+TEST_F(CliPeopleTest, RenamesAndArchivesPeople) {
+  Ok({"person", "add", "Clara"});
+  EXPECT_EQ(Ok({"person", "rename", "Clara", "Klara"}),
+            "Renamed person 'Clara' to 'Klara'.\n");
+  EXPECT_EQ(Ok({"person", "archive", "Klara"}), "Archived person 'Klara'.\n");
+  Ok({"transfer", "Card EUR", "@Anna", "10"});
+
+  EXPECT_EQ(Error({"person", "archive", "Anna"}),
+            "error: 'Anna' still has a debt in EUR; settle it before "
+            "archiving\n");
+  EXPECT_EQ(Error({"transfer", "Card EUR", "@Klara", "10"}),
+            "error: 'Klara' is archived\n");
+  EXPECT_EQ(Ok({"people"}),
+            "Anna   owes you  10.00 EUR\n"
+            "Boris  no debts\n"
+            "Owed to you: 10.00 EUR\n");
+}
+
+TEST_F(CliPeopleTest, PeopleErrorsSayWhy) {
+  Ok({"expense", "Card EUR", "Restaurants", "90", "--split", "Anna"});
+
+  EXPECT_EQ(Error({"transfer", "@Anna", "@Boris", "10"}),
+            "error: give the currency of the debt: @Boris:CODE\n");
+  EXPECT_EQ(
+      Error({"expense", "Card EUR", "Restaurants", "90", "--share", "Anna"}),
+      "error: --share 'Anna' needs NAME=AMOUNT, e.g. --share Anna=30\n");
+  EXPECT_EQ(Error({"expense", "Card EUR", "Restaurants", "90", "--share",
+                   "Anna=10", "--split", "Boris"}),
+            "error: give either --share or --split, not both\n");
+  EXPECT_EQ(Error({"expense", "Card EUR", "Restaurants", "90", "--share",
+                   "Anna=50", "--share", "Boris=41"}),
+            "error: the shares add up to 9100 minor units, more than the "
+            "expense (9000)\n");
+  EXPECT_EQ(Error({"refund", "--of", "1"}),
+            "error: a joint expense cannot be refunded with a link yet; "
+            "refund your share without a link and settle the debts with "
+            "transfers\n");
+  EXPECT_EQ(Error({"person", "add", "Anna"}).substr(0, 7), "error: ");
+  EXPECT_EQ(Error({"income", "@Anna", "Зарплата", "10"}).substr(0, 7),
+            "error: ");
+  // Nothing but the first expense was saved.
+  EXPECT_EQ(Ok({"journal"}).find("#2"), std::string::npos);
+}
+
+TEST_F(CliRatesTest, PeopleConvertsTheTotals) {
+  AddCurrencies();
+  ImportBothFeeds();
+  Ok({"account", "add", "Card", "--currency", "EUR"});
+  Ok({"account", "add", "Wallet", "--currency", "USDT"});
+  Ok({"person", "add", "Anna"});
+  Ok({"transfer", "Card", "@Anna", "100"});
+  Ok({"transfer", "Card", "@Anna:USD", "100", "--amount-in", "108.01"});
+  Ok({"transfer", "@Anna:USDT", "Wallet", "5"});
+
+  EXPECT_EQ(Ok({"people", "--in", "EUR"}),
+            "Anna  owes you  100.00 EUR\n"
+            "      owes you  108.01 USD\n"
+            "      you owe    5.00 USDT\n"
+            "Owed to you: 100.00 EUR, 108.01 USD (≈ 200.00 EUR)\n"
+            "You owe: 5.00 USDT\n"
+            "Not in the ≈ totals (no exchange rate to EUR): 5.00 USDT\n");
 }
 
 TEST(TextTableTest, AlignsByDisplayWidthNotBytes) {

@@ -27,6 +27,8 @@ struct OperationFilter {
   std::optional<std::chrono::year_month_day> from = std::nullopt;  // on/after
   std::optional<std::chrono::year_month_day> to = std::nullopt;    // on/before
   std::optional<AccountId> account_id = std::nullopt;  // moves money here
+  // Moves money on any of this person's debt accounts (ADR-0023).
+  std::optional<PersonId> person_id = std::nullopt;
   // With this category - or, for a group, with any of its categories.
   std::optional<CategoryId> category_id = std::nullopt;
   // Whose comment contains this text. Like SQLite's LIKE: case is ignored

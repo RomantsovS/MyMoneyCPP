@@ -12,9 +12,11 @@
 
 namespace mymoney::cli {
 
-// Option name (without "--") -> value; flags such as --help have "".
+// Option name (without "--") -> value; flags such as --help have "". A
+// multimap: an option given twice is kept twice, in order, and Prepare()
+// decides whether the command allows that (--share, ADR-0023).
 // std::less<> allows lookups with a std::string_view.
-using Options = std::map<std::string, std::string, std::less<>>;
+using Options = std::multimap<std::string, std::string, std::less<>>;
 
 // The command line split into positionals and options (ADR-0014). The
 // positionals point into the original argument strings.
@@ -29,7 +31,7 @@ struct ParsedArguments {
 //   --name=value      -> options["name"] = "value"
 //   --help            -> options["help"] = ""  (the only flag)
 //   --                -> everything after it is positional
-// kInvalidArgument for an option without a value or a repeated option.
+// kInvalidArgument for an option without a value.
 [[nodiscard]] core::Result<ParsedArguments> ParseArguments(
     std::span<const std::string_view> arguments);
 

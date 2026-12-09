@@ -341,6 +341,9 @@ core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
                       "AND (c.id = ?4 OR c.parent_id = ?4))) "
                       "AND (?5 IS NULL OR o.comment LIKE ?5 ESCAPE '\\') "
                       "AND (?7 IS NULL OR o.refund_of = ?7) "
+                      "AND (?8 IS NULL OR EXISTS (SELECT 1 FROM movement m "
+                      "JOIN account a ON a.id = m.account_id "
+                      "WHERE m.operation_id = o.id AND a.person_id = ?8)) "
                       "ORDER BY o.date {0}, o.id {0} LIMIT ?6",
                       direction),
           [](const sqlite::Statement& row) -> core::Result<core::OperationId> {
@@ -355,7 +358,9 @@ core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
               [](const std::string& text) { return ContainsPattern(text); }),
           filter.limit.value_or(-1),
           filter.refund_of.transform(
-              [](core::OperationId id) { return id.value(); }));
+              [](core::OperationId id) { return id.value(); }),
+          filter.person_id.transform(
+              [](core::PersonId id) { return id.value(); }));
   if (!ids) {
     return std::unexpected(ids.error());
   }
