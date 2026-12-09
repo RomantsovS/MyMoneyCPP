@@ -26,11 +26,13 @@ class StrongId {
 
 struct AccountIdTag {};
 struct CategoryIdTag {};
+struct LabelIdTag {};
 struct OperationIdTag {};
 struct PersonIdTag {};
 
 using AccountId = StrongId<AccountIdTag>;
 using CategoryId = StrongId<CategoryIdTag>;
+using LabelId = StrongId<LabelIdTag>;
 using OperationId = StrongId<OperationIdTag>;
 using PersonId = StrongId<PersonIdTag>;
 

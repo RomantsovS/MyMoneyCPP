@@ -13,6 +13,9 @@ namespace mymoney::core {
 // `what` names the object in the error message, e.g. "account".
 [[nodiscard]] Status ValidateName(std::string_view name, std::string_view what);
 
+// `name` without the whitespace ValidateName() ignores at its start and end.
+[[nodiscard]] std::string_view TrimName(std::string_view name);
+
 // For unique names (ADR-0014): `lookup` is the result of looking up an
 // existing object by the new name. Success if nothing was found,
 // kRuleViolation if something was; any other error is passed on.

@@ -16,6 +16,7 @@
 #include "core/services/balance_service.h"
 #include "core/services/category_service.h"
 #include "core/services/debt_service.h"
+#include "core/services/label_service.h"
 #include "core/services/operation_service.h"
 #include "core/services/person_service.h"
 #include "core/services/refund_service.h"
@@ -62,7 +63,11 @@ class ServicesTestBase : public ::testing::Test {
   InMemoryCurrencyRepository currencies_;
   InMemoryAccountRepository accounts_;
   InMemoryCategoryRepository categories_;
-  InMemoryOperationRepository operations_{&categories_, &accounts_};
+  // The two point to each other: an operation's labels must exist, a label
+  // on an operation cannot be deleted. Only the pointer to the later member
+  // is taken before it is constructed.
+  InMemoryOperationRepository operations_{&categories_, &accounts_, &labels_};
+  InMemoryLabelRepository labels_{&operations_};
   InMemoryPersonRepository persons_{&accounts_};
 
   AccountService account_service_{&currencies_, &accounts_};
@@ -73,6 +78,7 @@ class ServicesTestBase : public ::testing::Test {
   RefundService refund_service_{&operations_};
   PersonService person_service_{&persons_, &accounts_, &operations_};
   DebtService debt_service_{&persons_, &accounts_, &currencies_};
+  LabelService label_service_{&labels_};
 };
 
 }  // namespace mymoney::core::test

@@ -135,6 +135,13 @@ Money EqualShare(const Money& total, int others) {
   return {total.minor_units() / (others + 1), total.currency()};
 }
 
+void OperationDraft::SetLabels(std::vector<LabelId> labels) {
+  std::ranges::sort(labels);
+  const auto duplicates = std::ranges::unique(labels);
+  labels.erase(duplicates.begin(), duplicates.end());
+  labels_ = std::move(labels);
+}
+
 std::vector<Share> OperationDraft::shares() const {
   std::vector<Share> result;
   if (has_shares()) {

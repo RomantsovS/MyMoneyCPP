@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <map>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -163,103 +165,10 @@ std::string ContainsPattern(std::string_view text) {
   return pattern;
 }
 
-std::optional<std::int64_t> RefundOfValue(const core::OperationDraft& draft) {
-  return draft.refund_of().transform(
-      [](core::OperationId id) { return id.value(); });
-}
-
-}  // namespace
-
-SqliteOperationRepository::SqliteOperationRepository(sqlite::Database* db)
-    : db_(db) {
-  core::Check(db_ != nullptr, "SqliteOperationRepository needs a Database");
-}
-
-core::Result<core::Operation> SqliteOperationRepository::Add(
-    const core::OperationDraft& draft) {
-  // A scope guard: any early return below rolls everything back.
-  core::Result<sqlite::Transaction> transaction =
-      sqlite::Transaction::Begin(*db_);
-  if (!transaction) {
-    return std::unexpected(std::move(transaction).error());
-  }
-  if (core::Status status =
-          db_->Run("INSERT INTO operation (date, type, comment, refund_of) "
-                   "VALUES (?1, ?2, ?3, ?4)",
-                   DateToText(draft.date()), OperationTypeToText(draft.type()),
-                   draft.comment(), RefundOfValue(draft));
-      !status) {
-    return std::unexpected(std::move(status).error());
-  }
-  const core::OperationId id(db_->LastInsertId());
-  if (core::Status status = InsertMovements(*db_, id, draft); !status) {
-    return std::unexpected(std::move(status).error());
-  }
-  return transaction->Commit().transform(
-      [&] { return core::Operation{.id = id, .draft = draft}; });
-}
-
-core::Result<core::Operation> SqliteOperationRepository::Replace(
-    core::OperationId id, const core::OperationDraft& draft) {
-  // One transaction (ADR-0019): if any step fails - e.g. a trigger refuses a
-  // movement - the old operation stays exactly as it was.
-  core::Result<sqlite::Transaction> transaction =
-      sqlite::Transaction::Begin(*db_);
-  if (!transaction) {
-    return std::unexpected(std::move(transaction).error());
-  }
-  if (core::Status status =
-          db_->Run("UPDATE operation SET date = ?2, type = ?3, comment = ?4, "
-                   "refund_of = ?5 WHERE id = ?1",
-                   id.value(), DateToText(draft.date()),
-                   OperationTypeToText(draft.type()), draft.comment(),
-                   RefundOfValue(draft));
-      !status) {
-    return std::unexpected(std::move(status).error());
-  }
-  if (db_->ChangedRows() == 0) {
-    return core::MakeError(core::ErrorCode::kNotFound,
-                           std::format("no operation with id {}", id.value()));
-  }
-  if (core::Status status =
-          db_->Run("DELETE FROM movement WHERE operation_id = ?1", id.value())
-              .and_then([&] { return InsertMovements(*db_, id, draft); });
-      !status) {
-    return std::unexpected(std::move(status).error());
-  }
-  // The refunds of an expense follow its category (ADR-0022).
-  if (draft.type() == core::OperationType::kExpense) {
-    const std::optional<core::CategoryId> category =
-        draft.movements().front().category_id;
-    if (core::Status status = db_->Run(
-            "UPDATE movement SET category_id = ?2 WHERE operation_id IN "
-            "(SELECT id FROM operation WHERE refund_of = ?1)",
-            id.value(),
-            category.transform([](core::CategoryId c) { return c.value(); }));
-        !status) {
-      return std::unexpected(std::move(status).error());
-    }
-  }
-  return transaction->Commit().transform(
-      [&] { return core::Operation{.id = id, .draft = draft}; });
-}
-
-core::Status SqliteOperationRepository::Delete(core::OperationId id) {
-  // Its movements follow (ON DELETE CASCADE, migration 0001).
-  return db_->Run("DELETE FROM operation WHERE id = ?1", id.value())
-      .and_then([&]() -> core::Status {
-        if (db_->ChangedRows() == 0) {
-          return core::MakeError(
-              core::ErrorCode::kNotFound,
-              std::format("no operation with id {}", id.value()));
-        }
-        return {};
-      });
-}
-
-core::Result<core::Operation> SqliteOperationRepository::Get(
-    core::OperationId id) {
-  core::Result<sqlite::Statement> select_operation = db_->Prepare(
+// Loads operation `id` without its labels.
+core::Result<core::Operation> LoadOperation(sqlite::Database& db,
+                                            core::OperationId id) {
+  core::Result<sqlite::Statement> select_operation = db.Prepare(
       "SELECT date, type, comment, refund_of FROM operation WHERE id = ?1",
       id.value());
   if (!select_operation) {
@@ -292,11 +201,11 @@ core::Result<core::Operation> SqliteOperationRepository::Get(
 
   // The currency is not stored with a movement: it is the account's currency.
   const core::Status movements_read =
-      db_->Prepare(
-             "SELECT m.account_id, m.category_id, m.amount_minor, a.currency "
-             "FROM movement m JOIN account a ON a.id = m.account_id "
-             "WHERE m.operation_id = ?1 ORDER BY m.id",
-             id.value())
+      db.Prepare(
+            "SELECT m.account_id, m.category_id, m.amount_minor, a.currency "
+            "FROM movement m JOIN account a ON a.id = m.account_id "
+            "WHERE m.operation_id = ?1 ORDER BY m.id",
+            id.value())
           .and_then([&](sqlite::Statement select) {
             return select.ForEachRow([&](const sqlite::Statement& row) {
               return ReadMovement(row).transform([&](core::Movement movement) {
@@ -318,6 +227,175 @@ core::Result<core::Operation> SqliteOperationRepository::Get(
     return Corrupt(id, draft.error().message);
   }
   return core::Operation{.id = id, .draft = std::move(*draft)};
+}
+
+// Inserts the links of `draft`'s labels for operation `id` (ADR-0024). The
+// caller holds the transaction.
+core::Status InsertLabels(sqlite::Database& db, core::OperationId id,
+                          const core::OperationDraft& draft) {
+  for (const core::LabelId label : draft.labels()) {
+    if (core::Status status =
+            db.Run("INSERT INTO operation_label (operation_id, label_id) "
+                   "VALUES (?1, ?2)",
+                   id.value(), label.value());
+        !status) {
+      return status;
+    }
+  }
+  return {};
+}
+
+// Reads the labels of all `operations` in one query and sets them on their
+// drafts (ADR-0024).
+core::Status AttachLabels(sqlite::Database& db,
+                          std::span<core::Operation> operations) {
+  if (operations.empty()) {
+    return {};
+  }
+  // The ids as a JSON array, read back by json_each: one parameter for any
+  // number of operations.
+  std::string ids;
+  for (const core::Operation& operation : operations) {
+    ids += std::format("{}{}", ids.empty() ? "[" : ",", operation.id.value());
+  }
+  ids += ']';
+  std::map<core::OperationId, std::vector<core::LabelId>> labels;
+  return db
+      .Prepare(
+          "SELECT operation_id, label_id FROM operation_label "
+          "WHERE operation_id IN (SELECT value FROM json_each(?1)) "
+          "ORDER BY operation_id, label_id",
+          ids)
+      .and_then([&](sqlite::Statement select) {
+        return select.ForEachRow([&](const sqlite::Statement& row)
+                                     -> core::Status {
+          labels[core::OperationId(row.Column<std::int64_t>(0))].emplace_back(
+              row.Column<std::int64_t>(1));
+          return {};
+        });
+      })
+      .transform([&] {
+        for (core::Operation& operation : operations) {
+          if (const auto it = labels.find(operation.id); it != labels.end()) {
+            operation.draft.SetLabels(std::move(it->second));
+          }
+        }
+      });
+}
+
+std::optional<std::int64_t> RefundOfValue(const core::OperationDraft& draft) {
+  return draft.refund_of().transform(
+      [](core::OperationId id) { return id.value(); });
+}
+
+}  // namespace
+
+SqliteOperationRepository::SqliteOperationRepository(sqlite::Database* db)
+    : db_(db) {
+  core::Check(db_ != nullptr, "SqliteOperationRepository needs a Database");
+}
+
+core::Result<core::Operation> SqliteOperationRepository::Add(
+    const core::OperationDraft& draft) {
+  // A scope guard: any early return below rolls everything back.
+  core::Result<sqlite::Transaction> transaction =
+      sqlite::Transaction::Begin(*db_);
+  if (!transaction) {
+    return std::unexpected(std::move(transaction).error());
+  }
+  if (core::Status status =
+          db_->Run("INSERT INTO operation (date, type, comment, refund_of) "
+                   "VALUES (?1, ?2, ?3, ?4)",
+                   DateToText(draft.date()), OperationTypeToText(draft.type()),
+                   draft.comment(), RefundOfValue(draft));
+      !status) {
+    return std::unexpected(std::move(status).error());
+  }
+  const core::OperationId id(db_->LastInsertId());
+  if (core::Status status = InsertMovements(*db_, id, draft).and_then([&] {
+        return InsertLabels(*db_, id, draft);
+      });
+      !status) {
+    return std::unexpected(std::move(status).error());
+  }
+  return transaction->Commit().transform(
+      [&] { return core::Operation{.id = id, .draft = draft}; });
+}
+
+core::Result<core::Operation> SqliteOperationRepository::Replace(
+    core::OperationId id, const core::OperationDraft& draft) {
+  // One transaction (ADR-0019): if any step fails - e.g. a trigger refuses a
+  // movement - the old operation stays exactly as it was.
+  core::Result<sqlite::Transaction> transaction =
+      sqlite::Transaction::Begin(*db_);
+  if (!transaction) {
+    return std::unexpected(std::move(transaction).error());
+  }
+  if (core::Status status =
+          db_->Run("UPDATE operation SET date = ?2, type = ?3, comment = ?4, "
+                   "refund_of = ?5 WHERE id = ?1",
+                   id.value(), DateToText(draft.date()),
+                   OperationTypeToText(draft.type()), draft.comment(),
+                   RefundOfValue(draft));
+      !status) {
+    return std::unexpected(std::move(status).error());
+  }
+  if (db_->ChangedRows() == 0) {
+    return core::MakeError(core::ErrorCode::kNotFound,
+                           std::format("no operation with id {}", id.value()));
+  }
+  if (core::Status status =
+          db_->Run("DELETE FROM movement WHERE operation_id = ?1", id.value())
+              .and_then([&] { return InsertMovements(*db_, id, draft); })
+              .and_then([&] {
+                return db_->Run(
+                    "DELETE FROM operation_label WHERE operation_id = ?1",
+                    id.value());
+              })
+              .and_then([&] { return InsertLabels(*db_, id, draft); });
+      !status) {
+    return std::unexpected(std::move(status).error());
+  }
+  // The refunds of an expense follow its category (ADR-0022).
+  if (draft.type() == core::OperationType::kExpense) {
+    const std::optional<core::CategoryId> category =
+        draft.movements().front().category_id;
+    if (core::Status status = db_->Run(
+            "UPDATE movement SET category_id = ?2 WHERE operation_id IN "
+            "(SELECT id FROM operation WHERE refund_of = ?1)",
+            id.value(),
+            category.transform([](core::CategoryId c) { return c.value(); }));
+        !status) {
+      return std::unexpected(std::move(status).error());
+    }
+  }
+  return transaction->Commit().transform(
+      [&] { return core::Operation{.id = id, .draft = draft}; });
+}
+
+core::Status SqliteOperationRepository::Delete(core::OperationId id) {
+  // Its movements and label links follow (ON DELETE CASCADE, migrations
+  // 0001 and 0008).
+  return db_->Run("DELETE FROM operation WHERE id = ?1", id.value())
+      .and_then([&]() -> core::Status {
+        if (db_->ChangedRows() == 0) {
+          return core::MakeError(
+              core::ErrorCode::kNotFound,
+              std::format("no operation with id {}", id.value()));
+        }
+        return {};
+      });
+}
+
+core::Result<core::Operation> SqliteOperationRepository::Get(
+    core::OperationId id) {
+  core::Result<core::Operation> operation = LoadOperation(*db_, id);
+  if (!operation) {
+    return operation;
+  }
+  return AttachLabels(*db_, std::span(&*operation, 1)).transform([&] {
+    return std::move(*operation);
+  });
 }
 
 core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
@@ -365,19 +443,22 @@ core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
     return std::unexpected(ids.error());
   }
 
-  // Step 2: load each one through Get(), which validates it again.
-  // (One query per operation - fast enough for a personal database; can
-  // become a single JOIN if a journal ever gets slow.)
+  // Step 2: load each one, which validates it again. (One query per
+  // operation - fast enough for a personal database; can become a single
+  // JOIN if a journal ever gets slow.)
   std::vector<core::Operation> operations;
   operations.reserve(ids->size());
   for (const core::OperationId id : *ids) {
-    core::Result<core::Operation> operation = Get(id);
+    core::Result<core::Operation> operation = LoadOperation(*db_, id);
     if (!operation) {
       return std::unexpected(std::move(operation).error());
     }
     operations.push_back(std::move(*operation));
   }
-  return operations;
+  // Step 3: the labels of all of them, in one query.
+  return AttachLabels(*db_, operations).transform([&] {
+    return std::move(operations);
+  });
 }
 
 core::Result<core::Operation> SqliteOperationRepository::Latest(

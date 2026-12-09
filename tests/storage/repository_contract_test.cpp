@@ -20,6 +20,7 @@
 #include "core/error.h"
 #include "core/exchange_rate.h"
 #include "core/fakes/in_memory_repositories.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/person.h"
@@ -30,6 +31,7 @@
 #include "storage/sqlite_category_repository.h"
 #include "storage/sqlite_currency_repository.h"
 #include "storage/sqlite_exchange_rate_repository.h"
+#include "storage/sqlite_label_repository.h"
 #include "storage/sqlite_operation_repository.h"
 #include "storage/sqlite_person_repository.h"
 #include "storage/sqlite_setting_repository.h"
@@ -43,7 +45,9 @@ struct InMemoryRepositories {
   InMemoryCurrencyRepository currencies;
   InMemoryAccountRepository accounts;
   InMemoryCategoryRepository categories;
-  InMemoryOperationRepository operations{&categories, &accounts};
+  // Point to each other; only the later member's address is taken early.
+  InMemoryOperationRepository operations{&categories, &accounts, &labels};
+  InMemoryLabelRepository labels{&operations};
   InMemoryPersonRepository persons{&accounts};
   InMemoryExchangeRateRepository rates{&currencies};
   InMemorySettingRepository settings;
@@ -57,6 +61,7 @@ struct SqliteRepositories {
   storage::SqliteCategoryRepository categories{&db};
   storage::SqliteOperationRepository operations{&db};
   storage::SqlitePersonRepository persons{&db};
+  storage::SqliteLabelRepository labels{&db};
   storage::SqliteExchangeRateRepository rates{&db};
   storage::SqliteSettingRepository settings{&db};
 };
@@ -77,6 +82,10 @@ class RepositoryContractTest : public ::testing::Test {
 
   Person AddPerson(std::string_view name) {
     return repos_.persons.Add(name).value();
+  }
+
+  Label AddLabel(std::string_view name) {
+    return repos_.labels.Add(name).value();
   }
 
   Category AddCategory(std::string_view name, CategoryKind kind,
@@ -1263,6 +1272,192 @@ TYPED_TEST(RepositoryContractTest, StoresAndReplacesSettings) {
             std::optional<std::string>("RUB"));
   EXPECT_EQ(settings.Get("note").value(),
             std::optional<std::string>("Курс ЦБ"));
+}
+
+// --- Labels (ADR-0024)
+// ---------------------------------------------------------------
+
+TYPED_TEST(RepositoryContractTest, StoresLabels) {
+  auto& labels = this->repos_.labels;
+  const Label rome = this->AddLabel("Rome");
+  const Label paris = this->AddLabel("Paris");
+
+  EXPECT_NE(rome.id, paris.id);
+  EXPECT_EQ(rome.name, "Rome");
+  EXPECT_FALSE(rome.archived);
+  EXPECT_EQ(labels.Get(rome.id), rome);
+  EXPECT_EQ(labels.GetByName("Paris"), paris);
+  // Ordered by name.
+  EXPECT_EQ(labels.List(), (std::vector<Label>{paris, rome}));
+  EXPECT_EQ(labels.Get(LabelId(999)).error().code, ErrorCode::kNotFound);
+  EXPECT_EQ(labels.GetByName("rome").error().code, ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest, StorageRejectsDuplicateLabelNames) {
+  auto& labels = this->repos_.labels;
+  const Label rome = this->AddLabel("Rome");
+  const Label paris = this->AddLabel("Paris");
+
+  EXPECT_EQ(labels.Add("Rome").error().code, ErrorCode::kStorage);
+  EXPECT_EQ(labels.Rename(paris.id, "Rome").error().code, ErrorCode::kStorage);
+  ASSERT_TRUE(labels.Rename(rome.id, "Roma"));
+  EXPECT_EQ(labels.Get(rome.id)->name, "Roma");
+  EXPECT_EQ(labels.Rename(LabelId(999), "X").error().code,
+            ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest, ArchivesALabel) {
+  auto& labels = this->repos_.labels;
+  const Label rome = this->AddLabel("Rome");
+
+  ASSERT_TRUE(labels.SetArchived(rome.id, true));
+  EXPECT_TRUE(labels.Get(rome.id)->archived);
+  ASSERT_TRUE(labels.SetArchived(rome.id, false));
+  EXPECT_FALSE(labels.Get(rome.id)->archived);
+  EXPECT_EQ(labels.SetArchived(LabelId(999), true).error().code,
+            ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest, StoresTheLabelsOfAnOperation) {
+  const Account card = this->AddAccount("Card EUR");
+  const Account cash = this->AddAccount("Cash EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Label rome = this->AddLabel("Rome");
+  const Label trip = this->AddLabel("Trip");
+  auto& operations = this->repos_.operations;
+  OperationDraft lunch = OperationDraft::Expense(Date(2026, 8, 3), card.id,
+                                                 food.id, Eur(1250), "lunch")
+                             .value();
+  lunch.SetLabels({trip.id, rome.id});
+  OperationDraft atm =
+      OperationDraft::Transfer(Date(2026, 8, 4), card.id, Eur(5000), cash.id,
+                               Eur(5000), "")
+          .value();
+  atm.SetLabels({trip.id});
+  const OperationDraft plain =
+      OperationDraft::Expense(Date(2026, 8, 5), card.id, food.id, Eur(300), "")
+          .value();
+
+  const Result<Operation> added = operations.Add(lunch);
+  ASSERT_TRUE(added.has_value()) << added.error().message;
+  ASSERT_TRUE(operations.Add(atm).has_value());
+  ASSERT_TRUE(operations.Add(plain).has_value());
+
+  EXPECT_EQ(added->draft, lunch);
+  EXPECT_EQ(operations.Get(added->id)->draft, lunch);
+  EXPECT_EQ(operations.Get(added->id)->draft.labels(),
+            (std::vector<LabelId>{rome.id, trip.id}));
+  // List loads the labels of every operation.
+  const Result<std::vector<Operation>> listed = operations.List({});
+  ASSERT_TRUE(listed.has_value()) << listed.error().message;
+  ASSERT_EQ(listed->size(), 3U);
+  EXPECT_EQ(listed->at(0).draft, lunch);
+  EXPECT_EQ(listed->at(1).draft, atm);
+  EXPECT_EQ(listed->at(2).draft, plain);
+  EXPECT_EQ(this->repos_.labels.CountOperations(trip.id), 2);
+  EXPECT_EQ(this->repos_.labels.CountOperations(rome.id), 1);
+  EXPECT_EQ(this->repos_.labels.CountOperations(LabelId(999)), 0);
+}
+
+TYPED_TEST(RepositoryContractTest, ReplacesTheLabelsWithTheOperation) {
+  const Account card = this->AddAccount("Card EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Label rome = this->AddLabel("Rome");
+  const Label trip = this->AddLabel("Trip");
+  auto& operations = this->repos_.operations;
+  OperationDraft draft =
+      OperationDraft::Expense(Date(2026, 8, 3), card.id, food.id, Eur(1250), "")
+          .value();
+  draft.SetLabels({rome.id});
+  const Operation added = operations.Add(draft).value();
+
+  draft.SetLabels({trip.id});
+  ASSERT_TRUE(operations.Replace(added.id, draft).has_value());
+
+  EXPECT_EQ(operations.Get(added.id)->draft.labels(),
+            std::vector<LabelId>{trip.id});
+  EXPECT_EQ(this->repos_.labels.CountOperations(rome.id), 0);
+  draft.SetLabels({});
+  ASSERT_TRUE(operations.Replace(added.id, draft).has_value());
+  EXPECT_TRUE(operations.Get(added.id)->draft.labels().empty());
+}
+
+TYPED_TEST(RepositoryContractTest, StorageRejectsAnUnknownLabel) {
+  const Account card = this->AddAccount("Card EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Label rome = this->AddLabel("Rome");
+  auto& operations = this->repos_.operations;
+  OperationDraft draft =
+      OperationDraft::Expense(Date(2026, 8, 3), card.id, food.id, Eur(1250), "")
+          .value();
+  draft.SetLabels({rome.id});
+  const Operation added = operations.Add(draft).value();
+  draft.SetLabels({rome.id, LabelId(999)});
+
+  const Result<Operation> stored = operations.Add(draft);
+  const Result<Operation> replaced = operations.Replace(added.id, draft);
+
+  ASSERT_FALSE(stored.has_value());
+  EXPECT_EQ(stored.error().code, ErrorCode::kStorage);
+  ASSERT_FALSE(replaced.has_value());
+  EXPECT_EQ(replaced.error().code, ErrorCode::kStorage);
+  // Nothing of either is left: the old operation stays as it was.
+  EXPECT_EQ(operations.List({}), std::vector<Operation>{added});
+}
+
+TYPED_TEST(RepositoryContractTest, DeletesOnlyALabelThatNoOperationHas) {
+  const Account card = this->AddAccount("Card EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Label rome = this->AddLabel("Rome");
+  auto& labels = this->repos_.labels;
+  auto& operations = this->repos_.operations;
+  OperationDraft draft =
+      OperationDraft::Expense(Date(2026, 8, 3), card.id, food.id, Eur(1250), "")
+          .value();
+  draft.SetLabels({rome.id});
+  const Operation added = operations.Add(draft).value();
+
+  EXPECT_EQ(labels.Delete(rome.id).error().code, ErrorCode::kStorage);
+  EXPECT_TRUE(labels.Get(rome.id).has_value());
+
+  // Deleting the operation removes its links; then the label can go.
+  ASSERT_TRUE(operations.Delete(added.id));
+  EXPECT_EQ(labels.CountOperations(rome.id), 0);
+  ASSERT_TRUE(labels.Delete(rome.id));
+  EXPECT_EQ(labels.Get(rome.id).error().code, ErrorCode::kNotFound);
+  EXPECT_EQ(labels.Delete(rome.id).error().code, ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest,
+           ARefundKeepsItsLabelsWhenItFollowsACategory) {
+  const Account card = this->AddAccount("Card EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Category travel = this->AddCategory("Travel", CategoryKind::kExpense);
+  const Label rome = this->AddLabel("Rome");
+  auto& operations = this->repos_.operations;
+  const Operation ticket =
+      operations
+          .Add(OperationDraft::Expense(Date(2026, 8, 1), card.id, food.id,
+                                       Eur(9000), "ticket")
+                   .value())
+          .value();
+  OperationDraft refund =
+      OperationDraft::Refund(Date(2026, 8, 5), card.id, food.id, Eur(9000), "",
+                             ticket.id)
+          .value();
+  refund.SetLabels({rome.id});
+  const Operation returned = operations.Add(refund).value();
+
+  ASSERT_TRUE(operations
+                  .Replace(ticket.id, OperationDraft::Expense(
+                                          Date(2026, 8, 1), card.id, travel.id,
+                                          Eur(9000), "ticket")
+                                          .value())
+                  .has_value());
+
+  const OperationDraft moved = operations.Get(returned.id)->draft;
+  EXPECT_EQ(moved.movements().front().category_id, travel.id);
+  EXPECT_EQ(moved.labels(), std::vector<LabelId>{rome.id});
 }
 
 }  // namespace

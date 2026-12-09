@@ -108,6 +108,13 @@ class OperationDraft {
     return refund_of_;
   }
 
+  // The operation's labels (ADR-0024), sorted by id, each once. Any type may
+  // have labels; they do not change the shape. Whether they exist and are
+  // not archived is checked by OperationService.
+  [[nodiscard]] const std::vector<LabelId>& labels() const { return labels_; }
+  // Replaces the labels; sorts them and drops duplicates.
+  void SetLabels(std::vector<LabelId> labels);
+
   friend bool operator==(const OperationDraft&,
                          const OperationDraft&) = default;
 
@@ -132,6 +139,7 @@ class OperationDraft {
   std::string comment_;
   std::vector<Movement> movements_;
   std::optional<OperationId> refund_of_;
+  std::vector<LabelId> labels_;  // sorted, unique
 };
 
 // A stored operation: a draft plus the id the storage assigned.

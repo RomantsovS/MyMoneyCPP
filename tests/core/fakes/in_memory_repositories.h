@@ -27,12 +27,14 @@
 #include "core/currency_code.h"
 #include "core/error.h"
 #include "core/exchange_rate.h"
+#include "core/label.h"
 #include "core/operation.h"
 #include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/exchange_rate_repository.h"
+#include "core/repositories/label_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/repositories/person_repository.h"
 #include "core/repositories/setting_repository.h"
@@ -459,15 +461,18 @@ class InMemoryCategoryRepository final : public CategoryRepository {
 class InMemoryOperationRepository final : public OperationRepository {
  public:
   // Like the database, the fake knows the categories: it refuses movements on
-  // groups. It knows the accounts for the person filter. Neither is owned;
-  // both must outlive the fake.
+  // groups. It knows the accounts for the person filter, and the labels for
+  // their foreign key. None is owned; all must outlive the fake.
   InMemoryOperationRepository(InMemoryCategoryRepository* categories,
-                              InMemoryAccountRepository* accounts)
-      : categories_(categories), accounts_(accounts) {}
+                              InMemoryAccountRepository* accounts,
+                              LabelRepository* labels)
+      : categories_(categories), accounts_(accounts), labels_(labels) {}
 
   Result<Operation> Add(const OperationDraft& draft) override {
-    if (Status status = CheckNoGroups(draft).and_then(
-            [&] { return CheckRefundOfExists(draft); });
+    if (Status status =
+            CheckNoGroups(draft)
+                .and_then([&] { return CheckRefundOfExists(draft); })
+                .and_then([&] { return CheckLabelsExist(draft); });
         !status) {
       return std::unexpected(std::move(status).error());
     }
@@ -484,8 +489,10 @@ class InMemoryOperationRepository final : public OperationRepository {
                        std::format("no operation with id {}", id.value()));
     }
     // All or nothing, like the transaction in SQLite: the old one stays.
-    if (Status status = CheckNoGroups(draft).and_then(
-            [&] { return CheckRefundOfExists(draft); });
+    if (Status status =
+            CheckNoGroups(draft)
+                .and_then([&] { return CheckRefundOfExists(draft); })
+                .and_then([&] { return CheckLabelsExist(draft); });
         !status) {
       return std::unexpected(std::move(status).error());
     }
@@ -698,6 +705,16 @@ class InMemoryOperationRepository final : public OperationRepository {
     return {};
   }
 
+  // Like the foreign key operation_label.label_id (migration 0008).
+  Status CheckLabelsExist(const OperationDraft& draft) {
+    for (const LabelId label : draft.labels()) {
+      if (!labels_->Get(label).has_value()) {
+        return MakeError(ErrorCode::kStorage, "FOREIGN KEY constraint failed");
+      }
+    }
+    return {};
+  }
+
   // The refunds of expense `id` get its category (ADR-0022).
   void FollowCategory(OperationId id, CategoryId category_id) {
     for (Operation& operation : operations_) {
@@ -706,10 +723,12 @@ class InMemoryOperationRepository final : public OperationRepository {
         continue;
       }
       const Movement& back = refund.movements().front();
-      operation.draft =
+      OperationDraft moved =
           OperationDraft::Refund(refund.date(), back.account_id, category_id,
                                  back.amount, refund.comment(), id)
               .value();
+      moved.SetLabels(refund.labels());
+      operation.draft = std::move(moved);
     }
   }
 
@@ -737,8 +756,117 @@ class InMemoryOperationRepository final : public OperationRepository {
 
   InMemoryCategoryRepository* categories_;
   InMemoryAccountRepository* accounts_;
+  LabelRepository* labels_;
   std::int64_t next_id_ = 1;
   std::vector<Operation> operations_;
+};
+
+class InMemoryLabelRepository final : public LabelRepository {
+ public:
+  // Which operations have a label is stored with the operations, so the fake
+  // asks them, like the database's foreign key does. Not owned; must outlive
+  // the fake.
+  explicit InMemoryLabelRepository(OperationRepository* operations)
+      : operations_(operations) {}
+
+  Result<Label> Add(std::string_view name) override {
+    if (GetByName(name).has_value()) {
+      return MakeError(ErrorCode::kStorage,
+                       "UNIQUE constraint failed: label.name");
+    }
+    const LabelId id(next_id_++);
+    const Label stored{.id = id, .name = std::string(name), .archived = false};
+    labels_.emplace(id, stored);
+    return stored;
+  }
+
+  Result<Label> Get(LabelId id) override {
+    const auto it = labels_.find(id);
+    if (it == labels_.end()) {
+      return NotFound(id);
+    }
+    return it->second;
+  }
+
+  Result<Label> GetByName(std::string_view name) override {
+    for (const auto& [id, label] : labels_) {
+      if (label.name == name) {
+        return label;
+      }
+    }
+    return MakeError(ErrorCode::kNotFound,
+                     std::format("no label named '{}'", name));
+  }
+
+  Result<std::vector<Label>> List() override {
+    std::vector<Label> result;
+    for (const auto& [id, label] : labels_) {
+      result.push_back(label);
+    }
+    // Like ORDER BY name: byte by byte.
+    std::ranges::sort(result, {}, &Label::name);
+    return result;
+  }
+
+  Status Rename(LabelId id, std::string_view name) override {
+    const auto it = labels_.find(id);
+    if (it == labels_.end()) {
+      return NotFound(id);
+    }
+    if (const Result<Label> other = GetByName(name);
+        other.has_value() && other->id != id) {
+      return MakeError(ErrorCode::kStorage,
+                       "UNIQUE constraint failed: label.name");
+    }
+    it->second.name = std::string(name);
+    return {};
+  }
+
+  Status SetArchived(LabelId id, bool archived) override {
+    const auto it = labels_.find(id);
+    if (it == labels_.end()) {
+      return NotFound(id);
+    }
+    it->second.archived = archived;
+    return {};
+  }
+
+  Status Delete(LabelId id) override {
+    const auto it = labels_.find(id);
+    if (it == labels_.end()) {
+      return NotFound(id);
+    }
+    const Result<std::int64_t> used = CountOperations(id);
+    if (!used) {
+      return std::unexpected(used.error());
+    }
+    // Like ON DELETE RESTRICT (migration 0008).
+    if (*used > 0) {
+      return MakeError(ErrorCode::kStorage, "FOREIGN KEY constraint failed");
+    }
+    labels_.erase(it);
+    return {};
+  }
+
+  Result<std::int64_t> CountOperations(LabelId id) override {
+    return operations_->List({}).transform(
+        [&](const std::vector<Operation>& operations) {
+          return static_cast<std::int64_t>(std::ranges::count_if(
+              operations, [&](const Operation& operation) {
+                return std::ranges::contains(operation.draft.labels(), id);
+              }));
+        });
+  }
+
+ private:
+  static std::unexpected<Error> NotFound(LabelId id) {
+    return MakeError(ErrorCode::kNotFound,
+                     std::format("no label with id {}", id.value()));
+  }
+
+  OperationRepository* operations_;
+  std::int64_t next_id_ = 1;
+  std::map<LabelId, Label> labels_;
 };
 
 }  // namespace mymoney::core::test

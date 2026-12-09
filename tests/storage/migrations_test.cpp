@@ -358,5 +358,47 @@ TEST(PeopleMigrationTest, KeepsAccountsAsOwnAccounts) {
                  "VALUES ('EUR', 1, 1)"));
 }
 
+// Migration 0008 (ADR-0024) adds labels: existing operations keep their
+// movements and have no labels.
+TEST(LabelsMigrationTest, KeepsOperationsWithoutLabels) {
+  sqlite::Database db = sqlite::Database::Open(":memory:").value();
+  ASSERT_TRUE(db.Execute("PRAGMA foreign_keys = ON"));
+  ASSERT_TRUE(ApplyMigrations(db, EmbeddedMigrationScripts().first(7)));
+  const core::Status setup = db.Execute(R"sql(
+      INSERT INTO currency (code, minor_digits) VALUES ('EUR', 2);
+      INSERT INTO account (id, name, currency) VALUES (1, 'Cash', 'EUR');
+      INSERT INTO category (id, name, kind) VALUES (1, 'Food', 'expense');
+      INSERT INTO operation (id, date, type) VALUES (1, '2026-12-01', 'expense');
+      INSERT INTO movement (operation_id, account_id, category_id, amount_minor)
+      VALUES (1, 1, 1, -1250);
+  )sql");
+  ASSERT_TRUE(setup.has_value()) << setup.error().message;
+
+  const core::Status migrated = ApplyMigrations(db, EmbeddedMigrationScripts());
+  ASSERT_TRUE(migrated.has_value()) << migrated.error().message;
+
+  SqliteOperationRepository operations(&db);
+  const core::Result<core::Operation> expense =
+      operations.Get(core::OperationId(1));
+  ASSERT_TRUE(expense.has_value()) << expense.error().message;
+  EXPECT_TRUE(expense->draft.labels().empty());
+  EXPECT_EQ(operations.SumMovements(core::AccountId(1), std::nullopt), -1250);
+
+  // A label name is not blank and unique; a link needs an existing operation
+  // and label, and an operation has a label once.
+  EXPECT_TRUE(ForeignKeysOn(db));
+  EXPECT_FALSE(db.Execute("INSERT INTO label (name) VALUES (' ')"));
+  ASSERT_TRUE(db.Execute("INSERT INTO label (id, name) VALUES (1, 'Rome')"));
+  EXPECT_FALSE(db.Execute("INSERT INTO label (name) VALUES ('Rome')"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO operation_label (operation_id, label_id) VALUES (9, 1)"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO operation_label (operation_id, label_id) VALUES (1, 9)"));
+  ASSERT_TRUE(db.Execute(
+      "INSERT INTO operation_label (operation_id, label_id) VALUES (1, 1)"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO operation_label (operation_id, label_id) VALUES (1, 1)"));
+}
+
 }  // namespace
 }  // namespace mymoney::storage

@@ -269,5 +269,29 @@ TEST(OperationDraftTest, RejectsBadShares) {
   }
 }
 
+TEST(OperationDraftTest, StartsWithoutLabels) {
+  const OperationDraft draft =
+      OperationDraft::Transfer(Date(2026, 8, 3), kCash, Eur(100), kCard,
+                               Eur(100), "")
+          .value();
+
+  EXPECT_TRUE(draft.labels().empty());
+}
+
+TEST(OperationDraftTest, KeepsLabelsSortedAndOnce) {
+  OperationDraft draft =
+      OperationDraft::Expense(Date(2026, 8, 3), kCash, kFood, Eur(1250), "")
+          .value();
+  const OperationDraft without_labels = draft;
+
+  draft.SetLabels({LabelId(7), LabelId(3), LabelId(7)});
+
+  EXPECT_EQ(draft.labels(), (std::vector<LabelId>{LabelId(3), LabelId(7)}));
+  // Labels are part of the operation: a draft with other labels differs.
+  EXPECT_NE(draft, without_labels);
+  draft.SetLabels({});
+  EXPECT_EQ(draft, without_labels);
+}
+
 }  // namespace
 }  // namespace mymoney::core
