@@ -620,11 +620,13 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 - **Decisions:** D31 — design in [ADR-0023](adr/0023-people-debts-joint-expenses.md).
 
 ### M7e — Labels
-- **Build:** a label catalogue; labels as chips on an operation (picked, or created by
-  typing); filter by label in the journal.
+- **Build:** a label catalogue (add, rename, archive, delete when unused) on a Labels page;
+  labels as chips on an operation - picked from suggestions or recent labels, or created by
+  typing, nothing pre-filled; a refund gets its expense's labels; filter by one label in
+  the journal; `label`, `labels`, `--label` and `journal --label` in the CLI.
 - **Learn:** many-to-many tables, chips input in QML.
 - **Done when:** the operations of a trip are found by their label.
-- **Decisions:** D32.
+- **Decisions:** D32 — design in [ADR-0024](adr/0024-labels.md).
 
 ### M7f — Income/expense report
 - **Build:** income and expenses by category tree, per currency (no conversion — ADR-0004);
@@ -696,7 +698,7 @@ settings page (first setting: turning off the rate download on app start — ADR
 | D29 | Rate in transfers, balance check | M7b | ☑ two last edited of amount out / in / rate kept, market rate pre-filled, rate ≥ 1 with flip; accounts may be allowed below zero, others warn and confirm — [ADR-0021](adr/0021-transfer-rate-and-balance-check.md) |
 | D30 | Refunds | M7c | ☑ refund type, optionally linked to an expense (same currency, its category), counted on its own date; an expense with refunds is not deleted — [ADR-0022](adr/0022-refunds.md) |
 | D31 | People, debts, joint expenses | M7d | ☑ debt accounts per person and currency; a joint expense is an expense with shares on debt accounts, in the one movement table; own money only in the Accounts total — [ADR-0023](adr/0023-people-debts-joint-expenses.md) |
-| D32 | Labels | M7e | ◐ label catalogue, many-to-many |
+| D32 | Labels | M7e | ☑ label catalogue, many-to-many with operations; recent labels as chips, nothing pre-filled; archive, delete only unused; filter by one label — [ADR-0024](adr/0024-labels.md) |
 | D33 | Income/expense report | M7f | ☐ |
 
 ### Open decisions
@@ -718,9 +720,6 @@ accounts (D31). Already decided: level-3 categories are merged into their parent
 **D19 — UI language (later).** The UI is English with every string in `qsTr()` (ADR-0016).
 Open: when to add the Russian translation (Qt Linguist), and how the core's English error
 messages get translated texts.
-
-**D32 (M7e).** The direction was decided on 2026-10-27 (a label catalogue); it gets its ADR
-when M7e starts.
 
 **D33 — Income/expense report (M7f).** Per currency, by category tree (ADR-0004); details
 when M7f starts.
