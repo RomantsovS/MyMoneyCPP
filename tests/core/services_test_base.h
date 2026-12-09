@@ -67,7 +67,8 @@ class ServicesTestBase : public ::testing::Test {
 
   AccountService account_service_{&currencies_, &accounts_};
   CategoryService category_service_{&categories_};
-  OperationService operation_service_{&accounts_, &categories_, &operations_};
+  OperationService operation_service_{&accounts_, &categories_, &operations_,
+                                      &persons_};
   BalanceService balance_service_{&accounts_, &operations_};
   RefundService refund_service_{&operations_};
   PersonService person_service_{&persons_, &accounts_, &operations_};

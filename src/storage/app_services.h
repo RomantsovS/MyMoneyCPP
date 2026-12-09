@@ -82,7 +82,7 @@ class AppServices {
   core::AccountService account_service_{&currencies_, &accounts_};
   core::CategoryService category_service_{&categories_};
   core::OperationService operation_service_{&accounts_, &categories_,
-                                            &operations_};
+                                            &operations_, &persons_};
   core::BalanceService balance_service_{&accounts_, &operations_};
   core::PersonService person_service_{&persons_, &accounts_, &operations_};
   core::DebtService debt_service_{&persons_, &accounts_, &currencies_};

@@ -440,6 +440,48 @@ TYPED_TEST(RepositoryContractTest, ArchivesAPersonWithTheirDebtAccounts) {
             ErrorCode::kNotFound);
 }
 
+// A joint expense (ADR-0023) comes back with its shares in order, and the
+// filters find it once.
+TYPED_TEST(RepositoryContractTest, StoresAndLoadsAJointExpense) {
+  auto& operations = this->repos_.operations;
+  const Account card = this->AddAccount("Card");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Person anna = this->AddPerson("Anna");
+  const Person boris = this->AddPerson("Boris");
+  const Account anna_eur =
+      this->repos_.accounts.AddDebtAccount(anna.id, kEur).value();
+  const Account boris_eur =
+      this->repos_.accounts.AddDebtAccount(boris.id, kEur).value();
+  const OperationDraft dinner =
+      OperationDraft::Expense(
+          Date(2026, 12, 9), card.id, food.id, Eur(9000), "dinner",
+          {
+              {.account_id = boris_eur.id, .amount = Eur(2000)},
+              {.account_id = anna_eur.id, .amount = Eur(3000)},
+          })
+          .value();
+
+  const Result<Operation> stored = operations.Add(dinner);
+
+  ASSERT_TRUE(stored.has_value()) << stored.error().message;
+  EXPECT_EQ(operations.Get(stored->id)->draft, dinner);
+  EXPECT_EQ(operations.List({.account_id = anna_eur.id}),
+            (std::vector<Operation>{*stored}));
+  EXPECT_EQ(operations.List({.category_id = food.id}),
+            (std::vector<Operation>{*stored}));
+  EXPECT_EQ(operations.SumMovements(card.id, std::nullopt), -9000);
+  EXPECT_EQ(operations.SumMovements(anna_eur.id, std::nullopt), 3000);
+
+  // Replaced by a plain expense, the shares are gone.
+  const OperationDraft alone =
+      OperationDraft::Expense(Date(2026, 12, 9), card.id, food.id, Eur(9000),
+                              "dinner")
+          .value();
+  ASSERT_TRUE(operations.Replace(stored->id, alone).has_value());
+  EXPECT_EQ(operations.Get(stored->id)->draft, alone);
+  EXPECT_EQ(operations.SumMovements(boris_eur.id, std::nullopt), 0);
+}
+
 // --- Categories
 // ---------------------------------------------------------------
 

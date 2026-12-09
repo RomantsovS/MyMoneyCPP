@@ -1,10 +1,12 @@
 #include "storage/sqlite_operation_repository.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -74,23 +76,34 @@ core::Result<core::OperationDraft> Rebuild(core::OperationId id,
     return Corrupt(id, "only a refund can belong to an expense");
   }
   switch (stored.type) {
-    case core::OperationType::kExpense:
+    case core::OperationType::kExpense: {
+      // The payer first (inserted first, read by id), then the shares of a
+      // joint expense (ADR-0023), all with the same category.
+      if (movements.empty() || !movements.front().category_id ||
+          std::ranges::any_of(movements, [&](const core::Movement& movement) {
+            return movement.category_id != movements.front().category_id;
+          })) {
+        return Corrupt(id, "expected movements with one category");
+      }
+      const core::Movement& payer = movements.front();
+      std::vector<core::Share> shares;
+      for (const core::Movement& movement : movements | std::views::drop(1)) {
+        shares.push_back(
+            {.account_id = movement.account_id, .amount = movement.amount});
+      }
+      // Stored signed (negative); the factory takes the positive amount.
+      return core::OperationDraft::Expense(
+          stored.date, payer.account_id, *payer.category_id, -payer.amount,
+          std::move(stored.comment), std::move(shares));
+    }
     case core::OperationType::kIncome: {
       if (movements.size() != 1 || !movements.front().category_id) {
         return Corrupt(id, "expected one movement with a category");
       }
       const core::Movement& movement = movements.front();
-      // Stored signed (expense negative); the factories take the positive
-      // amount and apply the sign themselves.
-      const bool expense = stored.type == core::OperationType::kExpense;
-      const core::Money amount = expense ? -movement.amount : movement.amount;
-      return expense
-                 ? core::OperationDraft::Expense(
-                       stored.date, movement.account_id, *movement.category_id,
-                       amount, std::move(stored.comment))
-                 : core::OperationDraft::Income(
-                       stored.date, movement.account_id, *movement.category_id,
-                       amount, std::move(stored.comment));
+      return core::OperationDraft::Income(
+          stored.date, movement.account_id, *movement.category_id,
+          movement.amount, std::move(stored.comment));
     }
     case core::OperationType::kTransfer: {
       if (movements.size() != 2) {

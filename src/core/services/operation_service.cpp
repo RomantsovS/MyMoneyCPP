@@ -1,8 +1,10 @@
 #include "core/services/operation_service.h"
 
+#include <cstddef>
 #include <expected>
 #include <format>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -12,9 +14,11 @@
 #include "core/date_text.h"
 #include "core/error.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
 
 namespace mymoney::core {
@@ -31,19 +35,22 @@ CategoryKind RequiredCategoryKind(OperationType type) {
 
 OperationService::OperationService(AccountRepository* accounts,
                                    CategoryRepository* categories,
-                                   OperationRepository* operations)
-    : accounts_(accounts), categories_(categories), operations_(operations) {
+                                   OperationRepository* operations,
+                                   PersonRepository* persons)
+    : accounts_(accounts),
+      categories_(categories),
+      operations_(operations),
+      persons_(persons) {
   Check(accounts_ != nullptr, "OperationService needs an AccountRepository");
   Check(categories_ != nullptr, "OperationService needs a CategoryRepository");
   Check(operations_ != nullptr,
         "OperationService needs an OperationRepository");
+  Check(persons_ != nullptr, "OperationService needs a PersonRepository");
 }
 
 Result<Operation> OperationService::Post(const OperationDraft& draft) {
-  for (const Movement& movement : draft.movements()) {
-    if (Status status = CheckMovement(movement, draft.type()); !status) {
-      return std::unexpected(std::move(status).error());
-    }
+  if (Status status = CheckMovements(draft); !status) {
+    return std::unexpected(std::move(status).error());
   }
   if (Status status = CheckRefundLink(draft); !status) {
     return std::unexpected(std::move(status).error());
@@ -60,10 +67,8 @@ Result<Operation> OperationService::Update(OperationId id,
   if (Status status = CheckAccountsActive(stored->draft); !status) {
     return std::unexpected(std::move(status).error());
   }
-  for (const Movement& movement : draft.movements()) {
-    if (Status status = CheckMovement(movement, draft.type()); !status) {
-      return std::unexpected(std::move(status).error());
-    }
+  if (Status status = CheckMovements(draft); !status) {
+    return std::unexpected(std::move(status).error());
   }
   if (Status status = CheckRefundLink(draft).and_then(
           [&] { return CheckRefundedExpense(id, draft); });
@@ -96,6 +101,12 @@ Status OperationService::CheckRefundLink(const OperationDraft& draft) {
                      std::format("operation {} is not an expense; only "
                                  "expenses can be refunded",
                                  original_id->value()));
+  }
+  if (original->draft.has_shares()) {
+    return MakeError(ErrorCode::kRuleViolation,
+                     "a joint expense cannot be refunded with a link yet; "
+                     "refund your share without a link and settle the debts "
+                     "with transfers");
   }
   // Both have exactly one movement (ADR-0006, ADR-0022).
   const Movement& spent = original->draft.movements().front();
@@ -132,6 +143,10 @@ Status OperationService::CheckRefundedExpense(OperationId id,
   if (draft.type() != OperationType::kExpense) {
     return MakeError(ErrorCode::kRuleViolation,
                      "this expense has refunds; it stays an expense");
+  }
+  if (draft.has_shares()) {
+    return MakeError(ErrorCode::kRuleViolation,
+                     "this expense has refunds; it cannot be shared");
   }
   const Movement& spent = draft.movements().front();
   // Oldest first: the first refund dated before the expense is the earliest.
@@ -188,31 +203,66 @@ Status OperationService::CheckAccountsActive(const OperationDraft& stored) {
     }
     if (account->archived) {
       return MakeError(ErrorCode::kRuleViolation,
-                       std::format("account '{}' is archived: unarchive it to "
-                                   "change its operations",
-                                   account->name));
+                       std::format("{} is archived: unarchive it to change "
+                                   "its operations",
+                                   Describe(*account)));
     }
   }
   return {};
 }
 
+Status OperationService::CheckMovements(const OperationDraft& draft) {
+  std::size_t index = 0;
+  for (const Movement& movement : draft.movements()) {
+    if (Status status = CheckMovement(movement, draft.type(), index); !status) {
+      return status;
+    }
+    ++index;
+  }
+  return {};
+}
+
+std::string OperationService::Describe(const Account& account) {
+  if (!account.person_id.has_value()) {
+    return std::format("account '{}'", account.name);
+  }
+  const Result<Person> person = persons_->Get(*account.person_id);
+  return std::format("{}'s account in {}",
+                     person ? person->name : std::string("a person"),
+                     account.currency.code());
+}
+
 Status OperationService::CheckMovement(const Movement& movement,
-                                       OperationType type) {
+                                       OperationType type, std::size_t index) {
   const Result<Account> account = accounts_->Get(movement.account_id);
   if (!account) {
     return std::unexpected(account.error());
   }
   if (account->archived) {
-    return MakeError(
-        ErrorCode::kRuleViolation,
-        std::format("account '{}' is archived and gets no new operations",
-                    account->name));
+    return MakeError(ErrorCode::kRuleViolation,
+                     std::format("{} is archived and gets no new operations",
+                                 Describe(*account)));
   }
   if (account->currency != movement.amount.currency()) {
     return MakeError(ErrorCode::kRuleViolation,
-                     std::format("account '{}' is in {}, the amount is in {}",
-                                 account->name, account->currency.code(),
+                     std::format("{} is in {}, the amount is in {}",
+                                 Describe(*account), account->currency.code(),
                                  movement.amount.currency().code()));
+  }
+  // People's debt accounts (ADR-0023): in transfers, and as the shares of
+  // an expense - never paying an expense, receiving an income or a refund.
+  const bool share = type == OperationType::kExpense && index > 0;
+  if (share && !account->is_debt()) {
+    return MakeError(ErrorCode::kRuleViolation,
+                     std::format("a share goes to a person's account, not to "
+                                 "{}",
+                                 Describe(*account)));
+  }
+  if (!share && type != OperationType::kTransfer && account->is_debt()) {
+    return MakeError(ErrorCode::kRuleViolation,
+                     std::format("{} can only be used in transfers and "
+                                 "shares",
+                                 Describe(*account)));
   }
 
   if (!movement.category_id.has_value()) {

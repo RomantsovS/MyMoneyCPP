@@ -14,6 +14,7 @@ add_executable(mymoney_core_tests
   core/date_text_test.cpp
   core/exact_math_test.cpp
   core/exchange_rate_test.cpp
+  core/joint_expense_test.cpp
   core/money_test.cpp
   core/operation_draft_test.cpp
   core/operation_service_test.cpp

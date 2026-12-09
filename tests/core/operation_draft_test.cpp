@@ -159,5 +159,107 @@ TEST(OperationDraftTest, RejectsUnequalAmountsInOneCurrency) {
   EXPECT_EQ(draft.error().code, ErrorCode::kRuleViolation);
 }
 
+// --- Joint expenses (ADR-0023)
+
+constexpr AccountId kAnna(31);
+constexpr AccountId kBoris(32);
+
+TEST(OperationDraftTest, JointExpenseHasAMovementPerShare) {
+  const Result<OperationDraft> draft = OperationDraft::Expense(
+      Date(2026, 12, 9), kCard, kFood, Eur(9000), "dinner",
+      {
+          {.account_id = kAnna, .amount = Eur(3000)},
+          {.account_id = kBoris, .amount = Eur(3000)},
+      });
+
+  ASSERT_TRUE(draft.has_value()) << draft.error().message;
+  EXPECT_EQ(draft->type(), OperationType::kExpense);
+  EXPECT_EQ(
+      draft->movements(),
+      (std::vector<Movement>{
+          {.account_id = kCard, .category_id = kFood, .amount = Eur(-9000)},
+          {.account_id = kAnna, .category_id = kFood, .amount = Eur(3000)},
+          {.account_id = kBoris, .category_id = kFood, .amount = Eur(3000)},
+      }));
+  EXPECT_TRUE(draft->has_shares());
+  EXPECT_EQ(draft->shares(),
+            (std::vector<Share>{{.account_id = kAnna, .amount = Eur(3000)},
+                                {.account_id = kBoris, .amount = Eur(3000)}}));
+}
+
+TEST(OperationDraftTest, OnlyAJointExpenseHasShares) {
+  const OperationDraft expense =
+      OperationDraft::Expense(Date(2026, 12, 9), kCard, kFood, Eur(100), "")
+          .value();
+  const OperationDraft transfer =
+      OperationDraft::Transfer(Date(2026, 12, 9), kCard, Eur(100), kAnna,
+                               Eur(100), "")
+          .value();
+
+  EXPECT_FALSE(expense.has_shares());
+  EXPECT_TRUE(expense.shares().empty());
+  EXPECT_FALSE(transfer.has_shares());
+  EXPECT_TRUE(transfer.shares().empty());
+}
+
+TEST(OperationDraftTest, SharesMayTakeTheWholeExpense) {
+  // Paying entirely for someone else: your share is zero.
+  const Result<OperationDraft> draft =
+      OperationDraft::Expense(Date(2026, 12, 9), kCard, kFood, Eur(5000), "",
+                              {{.account_id = kAnna, .amount = Eur(5000)}});
+
+  EXPECT_TRUE(draft.has_value());
+}
+
+TEST(OperationDraftTest, RejectsBadShares) {
+  struct Case {
+    const char* what;
+    std::vector<Share> shares;
+    ErrorCode code;
+  };
+  const std::vector<Case> cases{
+      {
+          .what = "zero",
+          .shares = {{.account_id = kAnna, .amount = Eur(0)}},
+          .code = ErrorCode::kInvalidArgument,
+      },
+      {
+          .what = "another currency",
+          .shares = {{.account_id = kAnna, .amount = Usd(100)}},
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "on the paying account",
+          .shares = {{.account_id = kCard, .amount = Eur(100)}},
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "the same account twice",
+          .shares =
+              {
+                  {.account_id = kAnna, .amount = Eur(100)},
+                  {.account_id = kAnna, .amount = Eur(100)},
+              },
+          .code = ErrorCode::kRuleViolation,
+      },
+      {
+          .what = "more than the expense",
+          .shares =
+              {
+                  {.account_id = kAnna, .amount = Eur(5000)},
+                  {.account_id = kBoris, .amount = Eur(4001)},
+              },
+          .code = ErrorCode::kRuleViolation,
+      },
+  };
+  for (const Case& c : cases) {
+    const Result<OperationDraft> draft = OperationDraft::Expense(
+        Date(2026, 12, 9), kCard, kFood, Eur(9000), "", c.shares);
+
+    ASSERT_FALSE(draft.has_value()) << c.what;
+    EXPECT_EQ(draft.error().code, c.code) << c.what;
+  }
+}
+
 }  // namespace
 }  // namespace mymoney::core

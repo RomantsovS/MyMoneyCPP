@@ -1,8 +1,11 @@
 #include "core/operation.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -47,6 +50,43 @@ Status ValidateTransferAccounts(AccountId from_account_id,
   return {};
 }
 
+// The shape of a joint expense's shares (ADR-0023); `amount` is the total.
+Status ValidateShares(AccountId payer_id, const Money& amount,
+                      const std::vector<Share>& shares) {
+  std::int64_t total = 0;
+  for (auto it = shares.begin(); it != shares.end(); ++it) {
+    if (Status valid = ValidateAmount(it->amount, "a share"); !valid) {
+      return valid;
+    }
+    if (it->amount.currency() != amount.currency()) {
+      return MakeError(
+          ErrorCode::kRuleViolation,
+          std::format("a share is in {}, the expense in {}",
+                      it->amount.currency().code(), amount.currency().code()));
+    }
+    if (it->account_id == payer_id) {
+      return MakeError(ErrorCode::kRuleViolation,
+                       "a share cannot go to the account that pays");
+    }
+    if (std::any_of(shares.begin(), it, [&](const Share& earlier) {
+          return earlier.account_id == it->account_id;
+        })) {
+      return MakeError(ErrorCode::kRuleViolation,
+                       "each share needs a different account");
+    }
+    // No overflow: every share is at most Money::kMaxInputMinorUnits, far
+    // below the int64 range for any number of people at a table.
+    total += it->amount.minor_units();
+  }
+  if (total > amount.minor_units()) {
+    return MakeError(ErrorCode::kRuleViolation,
+                     std::format("the shares add up to {} minor units, more "
+                                 "than the expense ({})",
+                                 total, amount.minor_units()));
+  }
+  return {};
+}
+
 Status ValidateTransferAmounts(const Money& amount_out,
                                const Money& amount_in) {
   if (amount_out.currency() == amount_in.currency() &&
@@ -64,9 +104,40 @@ Result<OperationDraft> OperationDraft::Expense(std::chrono::year_month_day date,
                                                AccountId account_id,
                                                CategoryId category_id,
                                                Money amount,
-                                               std::string comment) {
-  return SingleMovement(OperationType::kExpense, date, account_id, category_id,
-                        amount, std::move(comment), std::nullopt);
+                                               std::string comment,
+                                               std::vector<Share> shares) {
+  return ValidateDate(date)
+      .and_then([&] { return ValidateAmount(amount, "amount"); })
+      .and_then([&] { return ValidateShares(account_id, amount, shares); })
+      .transform([&] {
+        std::vector<Movement> movements{
+            {
+                .account_id = account_id,
+                .category_id = category_id,
+                .amount = -amount,
+            },
+        };
+        for (const Share& share : shares) {
+          movements.push_back({
+              .account_id = share.account_id,
+              .category_id = category_id,
+              .amount = share.amount,
+          });
+        }
+        return OperationDraft(date, OperationType::kExpense, std::move(comment),
+                              std::move(movements), std::nullopt);
+      });
+}
+
+std::vector<Share> OperationDraft::shares() const {
+  std::vector<Share> result;
+  if (has_shares()) {
+    for (const Movement& movement : movements_ | std::views::drop(1)) {
+      result.push_back(
+          {.account_id = movement.account_id, .amount = movement.amount});
+    }
+  }
+  return result;
 }
 
 Result<OperationDraft> OperationDraft::Income(std::chrono::year_month_day date,
@@ -95,13 +166,14 @@ Result<OperationDraft> OperationDraft::SingleMovement(
   return ValidateDate(date)
       .and_then([&] { return ValidateAmount(amount, "amount"); })
       .transform([&] {
-        // An expense takes money out of the account; an income and a refund
-        // bring it in.
-        const Money signed_amount =
-            type == OperationType::kExpense ? -amount : amount;
-        std::vector<Movement> movements{{.account_id = account_id,
-                                         .category_id = category_id,
-                                         .amount = signed_amount}};
+        // An income and a refund bring money in.
+        std::vector<Movement> movements{
+            {
+                .account_id = account_id,
+                .category_id = category_id,
+                .amount = amount,
+            },
+        };
         return OperationDraft(date, type, std::move(comment),
                               std::move(movements), refund_of);
       });

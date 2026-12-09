@@ -480,7 +480,8 @@ TEST_F(RefundTest, ARefundOnAnArchivedAccountFreezesTheCategory) {
 
 TEST_F(OperationServiceTest, NeverStoresAnOperationThatBreaksARule) {
   MockOperationRepository mock_operations;
-  OperationService service(&accounts_, &categories_, &mock_operations);
+  OperationService service(&accounts_, &categories_, &mock_operations,
+                           &persons_);
   const OperationDraft draft =
       OperationDraft::Expense(Date(2026, 10, 18), cash_.id, salary_.id,
                               Eur(100), "")

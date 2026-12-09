@@ -1,11 +1,17 @@
 #ifndef MYMONEY_CORE_SERVICES_OPERATION_SERVICE_H_
 #define MYMONEY_CORE_SERVICES_OPERATION_SERVICE_H_
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "core/account.h"
 #include "core/error.h"
 #include "core/operation.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
 
 namespace mymoney::core {
@@ -16,14 +22,17 @@ class OperationService {
  public:
   // The repositories are not owned and must outlive the service.
   OperationService(AccountRepository* accounts, CategoryRepository* categories,
-                   OperationRepository* operations);
+                   OperationRepository* operations, PersonRepository* persons);
 
   // For every movement: the account exists, is not archived and has the
   // movement's currency; the category exists, is not a group (ADR-0015) and
   // matches the operation type (income, or expense for an expense or a
   // refund). A linked refund (ADR-0022): its original exists and is an
   // expense, and the refund has its currency and category and is dated on or
-  // after it. Nothing is stored if any check fails.
+  // after it. People's debt accounts (ADR-0023) appear only in transfers and
+  // as the shares of an expense; the payer of an expense, an income and a
+  // refund are your own accounts. A joint expense cannot be refunded with a
+  // link. Nothing is stored if any check fails.
   [[nodiscard]] Result<Operation> Post(const OperationDraft& draft);
 
   // Makes operation `id` the given draft (ADR-0019). The new draft follows
@@ -31,7 +40,7 @@ class OperationService {
   // stored must be active - an archived account freezes its history. An
   // expense that has refunds stays an expense in their currency, dated on or
   // before the earliest of them; its refunds follow its category, unless one
-  // is on an archived account (ADR-0022).
+  // is on an archived account (ADR-0022); it cannot get shares.
   [[nodiscard]] Result<Operation> Update(OperationId id,
                                          const OperationDraft& draft);
 
@@ -40,8 +49,14 @@ class OperationService {
   [[nodiscard]] Status Delete(OperationId id);
 
  private:
+  // CheckMovement() for every movement of `draft`.
+  [[nodiscard]] Status CheckMovements(const OperationDraft& draft);
+  // `index` is the movement's position in the draft: an expense's first
+  // movement is the payer, the others are its shares (ADR-0023).
   [[nodiscard]] Status CheckMovement(const Movement& movement,
-                                     OperationType type);
+                                     OperationType type, std::size_t index);
+  // "account 'Card'", or "Anna's account in EUR" for a debt account.
+  [[nodiscard]] std::string Describe(const Account& account);
   // kRuleViolation if one of the operation's accounts is archived.
   [[nodiscard]] Status CheckAccountsActive(const OperationDraft& stored);
   // The rules of a refund for its original expense, if it has one.
@@ -55,6 +70,7 @@ class OperationService {
   AccountRepository* accounts_;
   CategoryRepository* categories_;
   OperationRepository* operations_;
+  PersonRepository* persons_;
 };
 
 }  // namespace mymoney::core

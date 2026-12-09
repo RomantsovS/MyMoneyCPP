@@ -32,18 +32,33 @@ struct Movement {
   friend bool operator==(const Movement&, const Movement&) = default;
 };
 
+// A person's part of a joint expense (ADR-0023): it goes to their debt
+// account, which then shows that they owe it to you.
+struct Share {
+  AccountId account_id;  // a person's debt account
+  Money amount;          // positive, in the expense's currency
+
+  friend bool operator==(const Share&, const Share&) = default;
+};
+
 // A well-formed operation that is not stored yet (ADR-0012).
 //
 // It can only be created by the factory functions below, which enforce the
-// shape rules of ADR-0006 and ADR-0022. Rules that need other data (does the
-// account exist, does its currency match) are checked by OperationService.
+// shape rules of ADR-0006, ADR-0022 and ADR-0023. Rules that need other data
+// (does the account exist, does its currency match) are checked by
+// OperationService.
 class OperationDraft {
  public:
-  // Money spent from an account: one negative movement with an expense
-  // category. `amount` is the positive amount spent.
+  // Money spent from an account: a negative movement of the positive
+  // `amount` with an expense category. A joint expense (ADR-0023) has
+  // `shares` too: a positive movement for each, with the same category, so
+  // the category sums to your own share. The shares are in the expense's
+  // currency, on different accounts other than the paying one, and add up to
+  // at most the amount. The payer's movement always comes first.
   [[nodiscard]] static Result<OperationDraft> Expense(
       std::chrono::year_month_day date, AccountId account_id,
-      CategoryId category_id, Money amount, std::string comment);
+      CategoryId category_id, Money amount, std::string comment,
+      std::vector<Share> shares = {});
 
   // Money received on an account: one positive movement with an income
   // category.
@@ -76,6 +91,13 @@ class OperationDraft {
   [[nodiscard]] const std::vector<Movement>& movements() const {
     return movements_;
   }
+  // The shares of a joint expense (ADR-0023), in order; empty for every
+  // other operation.
+  [[nodiscard]] std::vector<Share> shares() const;
+  [[nodiscard]] bool has_shares() const {
+    return type_ == OperationType::kExpense && movements_.size() > 1;
+  }
+
   // The expense this refund belongs to; nullopt for every other type.
   [[nodiscard]] std::optional<OperationId> refund_of() const {
     return refund_of_;
@@ -85,7 +107,7 @@ class OperationDraft {
                          const OperationDraft&) = default;
 
  private:
-  // Shared by Expense, Income and Refund: one movement with a category.
+  // Shared by Income and Refund: one movement with a category.
   static Result<OperationDraft> SingleMovement(
       OperationType type, std::chrono::year_month_day date,
       AccountId account_id, CategoryId category_id, Money amount,
