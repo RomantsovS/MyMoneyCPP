@@ -1,6 +1,6 @@
 # MyMoney — Project Plan and System Design
 
-> **Status:** draft v0.16 · 2026-12-08
+> **Status:** draft v0.17 · 2026-12-09
 > **Type:** personal learning project
 >
 > This document is a *living plan*. Update it when a decision is made or a milestone is finished.
@@ -601,14 +601,15 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 
 ### M7d — People, debts and joint expenses
 - **Build:** a People catalogue; a debt account per person and currency, created on demand,
-  shown in a People section apart from your own money; lending, borrowing and repaying as
-  transfers; joint expenses — one operation where the payer's account pays the total and
-  each person's share goes to their debt account, all with the expense's category; an
-  expense paid by a friend is an expense from their debt account.
+  shown in a People tab apart from your own money; lending, borrowing and repaying as
+  transfers; joint expenses — an expense whose payer's account pays the total and whose
+  shares go to the people's debt accounts, all with the expense's category (*Split with…*,
+  *Split equally*); `person`, `people`, `@Anna` and `--share` in the CLI. A friend paying for
+  you is not recorded; paying them back is a plain expense.
 - **Learn:** extending the ledger's shape rules (ADR-0006), report sums over movements.
 - **Done when:** a joint expense and a repayment give the same balances and debts as the old
   app.
-- **Decisions:** D31.
+- **Decisions:** D31 — design in [ADR-0023](adr/0023-people-debts-joint-expenses.md).
 
 ### M7e — Labels
 - **Build:** a label catalogue; labels as chips on an operation (picked, or created by
@@ -686,7 +687,7 @@ settings page (first setting: turning off the rate download on app start — ADR
 | D28 | Journal: browsing, editing, deleting | M6 | ☑ month pages, SQL filters incl. comment `LIKE`, archived frozen — [ADR-0019](adr/0019-journal.md) |
 | D29 | Rate in transfers, balance check | M7b | ☑ two last edited of amount out / in / rate kept, market rate pre-filled, rate ≥ 1 with flip; accounts may be allowed below zero, others warn and confirm — [ADR-0021](adr/0021-transfer-rate-and-balance-check.md) |
 | D30 | Refunds | M7c | ☑ refund type, optionally linked to an expense (same currency, its category), counted on its own date; an expense with refunds is not deleted — [ADR-0022](adr/0022-refunds.md) |
-| D31 | People, debts, joint expenses | M7d | ◐ debts are accounts per person and currency; joint expense = one operation |
+| D31 | People, debts, joint expenses | M7d | ☑ debt accounts per person and currency; a joint expense is an expense with shares on debt accounts, in the one movement table; own money only in the Accounts total — [ADR-0023](adr/0023-people-debts-joint-expenses.md) |
 | D32 | Labels | M7e | ◐ label catalogue, many-to-many |
 | D33 | Income/expense report | M7f | ☐ |
 
@@ -710,10 +711,8 @@ accounts (D31). Already decided: level-3 categories are merged into their parent
 Open: when to add the Russian translation (Qt Linguist), and how the core's English error
 messages get translated texts.
 
-**D31–D32 (M7d–M7e).** The direction was decided on 2026-10-27 (debts as accounts per
-person and currency, a label catalogue); each gets its ADR when its milestone starts. D31
-amends ADR-0006 (as ADR-0022 did for refunds): a joint expense has a movement per person,
-each with the category.
+**D32 (M7e).** The direction was decided on 2026-10-27 (a label catalogue); it gets its ADR
+when M7e starts.
 
 **D33 — Income/expense report (M7f).** Per currency, by category tree (ADR-0004); details
 when M7f starts.

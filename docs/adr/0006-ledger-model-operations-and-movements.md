@@ -1,8 +1,10 @@
 # ADR-0006: Ledger model — operations and movements
 
 - **Status:** Accepted · 2026-10-13 · amended by [ADR-0015](0015-category-groups.md)
-  (category groups: only groups have children, only categories have operations) and
-  [ADR-0022](0022-refunds.md) (a fourth type, `refund`)
+  (category groups: only groups have children, only categories have operations),
+  [ADR-0022](0022-refunds.md) (a fourth type, `refund`) and
+  [ADR-0023](0023-people-debts-joint-expenses.md) (an expense may have shares on debt
+  accounts)
 - **Plan item:** D2
 
 ## Context
