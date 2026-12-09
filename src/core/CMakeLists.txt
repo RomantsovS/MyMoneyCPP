@@ -23,6 +23,7 @@ add_library(mymoney_core STATIC
   money.h
   operation.cpp
   operation.h
+  person.h
   rate_feed.cpp
   rate_feed.h
   rate_ratio.cpp
@@ -40,6 +41,7 @@ add_library(mymoney_core STATIC
   repositories/currency_repository.h
   repositories/exchange_rate_repository.h
   repositories/operation_repository.h
+  repositories/person_repository.h
   repositories/setting_repository.h
 
   services/account_service.cpp
@@ -50,8 +52,12 @@ add_library(mymoney_core STATIC
   services/category_service.h
   services/conversion_service.cpp
   services/conversion_service.h
+  services/debt_service.cpp
+  services/debt_service.h
   services/operation_service.cpp
   services/operation_service.h
+  services/person_service.cpp
+  services/person_service.h
   services/rate_chain.cpp
   services/rate_chain.h
   services/rate_service.cpp

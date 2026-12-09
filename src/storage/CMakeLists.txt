@@ -11,6 +11,7 @@ set(mymoney_migration_scripts
   migrations/0004_exchange_rates.sql
   migrations/0005_allow_negative.sql
   migrations/0006_refunds.sql
+  migrations/0007_people.sql
 )
 mymoney_embed_migrations(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/migration_scripts.cpp"
@@ -31,6 +32,8 @@ add_library(mymoney_storage STATIC
   sqlite_exchange_rate_repository.h
   sqlite_operation_repository.cpp
   sqlite_operation_repository.h
+  sqlite_person_repository.cpp
+  sqlite_person_repository.h
   sqlite_setting_repository.cpp
   sqlite_setting_repository.h
   storage.cpp

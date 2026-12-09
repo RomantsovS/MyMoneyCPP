@@ -8,12 +8,15 @@
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/exchange_rate_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/repositories/setting_repository.h"
 #include "core/services/account_service.h"
 #include "core/services/balance_service.h"
 #include "core/services/category_service.h"
 #include "core/services/conversion_service.h"
+#include "core/services/debt_service.h"
 #include "core/services/operation_service.h"
+#include "core/services/person_service.h"
 #include "core/services/rate_service.h"
 #include "core/services/rate_update_service.h"
 #include "core/services/refund_service.h"
@@ -23,6 +26,7 @@
 #include "storage/sqlite_currency_repository.h"
 #include "storage/sqlite_exchange_rate_repository.h"
 #include "storage/sqlite_operation_repository.h"
+#include "storage/sqlite_person_repository.h"
 #include "storage/sqlite_setting_repository.h"
 
 namespace mymoney::storage {
@@ -47,6 +51,7 @@ class AppServices {
   core::AccountRepository* accounts() { return &accounts_; }
   core::CategoryRepository* categories() { return &categories_; }
   core::OperationRepository* operations() { return &operations_; }
+  core::PersonRepository* persons() { return &persons_; }
   core::ExchangeRateRepository* rates() { return &rates_; }
   core::SettingRepository* settings() { return &settings_; }
 
@@ -54,6 +59,8 @@ class AppServices {
   core::CategoryService* category_service() { return &category_service_; }
   core::OperationService* operation_service() { return &operation_service_; }
   core::BalanceService* balance_service() { return &balance_service_; }
+  core::PersonService* person_service() { return &person_service_; }
+  core::DebtService* debt_service() { return &debt_service_; }
   core::RefundService* refund_service() { return &refund_service_; }
   core::RateService* rate_service() { return &rate_service_; }
   core::RateUpdateService* rate_update_service() {
@@ -68,6 +75,7 @@ class AppServices {
   SqliteAccountRepository accounts_{&db_};
   SqliteCategoryRepository categories_{&db_};
   SqliteOperationRepository operations_{&db_};
+  SqlitePersonRepository persons_{&db_};
   SqliteExchangeRateRepository rates_{&db_};
   SqliteSettingRepository settings_{&db_};
 
@@ -76,6 +84,8 @@ class AppServices {
   core::OperationService operation_service_{&accounts_, &categories_,
                                             &operations_};
   core::BalanceService balance_service_{&accounts_, &operations_};
+  core::PersonService person_service_{&persons_, &accounts_, &operations_};
+  core::DebtService debt_service_{&persons_, &accounts_, &currencies_};
   core::RefundService refund_service_{&operations_};
   core::ConversionService conversion_service_{&currencies_, &rates_};
   core::RateService rate_service_{&currencies_, &rates_};

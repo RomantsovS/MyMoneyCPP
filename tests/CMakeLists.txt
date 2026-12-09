@@ -9,6 +9,7 @@ add_executable(mymoney_core_tests
   core/balance_service_test.cpp
   core/category_service_test.cpp
   core/conversion_service_test.cpp
+  core/debt_service_test.cpp
   core/currency_code_test.cpp
   core/date_text_test.cpp
   core/exact_math_test.cpp
@@ -16,6 +17,7 @@ add_executable(mymoney_core_tests
   core/money_test.cpp
   core/operation_draft_test.cpp
   core/operation_service_test.cpp
+  core/person_service_test.cpp
   core/rate_feed_test.cpp
   core/rate_ratio_test.cpp
   core/rate_update_service_test.cpp

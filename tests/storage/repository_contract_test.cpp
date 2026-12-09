@@ -22,6 +22,7 @@
 #include "core/fakes/in_memory_repositories.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/strong_id.h"
 #include "core/test_util.h"
 #include "storage/sqlite/database.h"
@@ -30,6 +31,7 @@
 #include "storage/sqlite_currency_repository.h"
 #include "storage/sqlite_exchange_rate_repository.h"
 #include "storage/sqlite_operation_repository.h"
+#include "storage/sqlite_person_repository.h"
 #include "storage/sqlite_setting_repository.h"
 #include "storage/storage.h"
 
@@ -42,6 +44,7 @@ struct InMemoryRepositories {
   InMemoryAccountRepository accounts;
   InMemoryCategoryRepository categories;
   InMemoryOperationRepository operations{&categories};
+  InMemoryPersonRepository persons{&accounts};
   InMemoryExchangeRateRepository rates{&currencies};
   InMemorySettingRepository settings;
 };
@@ -53,6 +56,7 @@ struct SqliteRepositories {
   storage::SqliteAccountRepository accounts{&db};
   storage::SqliteCategoryRepository categories{&db};
   storage::SqliteOperationRepository operations{&db};
+  storage::SqlitePersonRepository persons{&db};
   storage::SqliteExchangeRateRepository rates{&db};
   storage::SqliteSettingRepository settings{&db};
 };
@@ -69,6 +73,10 @@ class RepositoryContractTest : public ::testing::Test {
     return repos_.accounts
         .Add({.name = std::string(name), .currency = currency})
         .value();
+  }
+
+  Person AddPerson(std::string_view name) {
+    return repos_.persons.Add(name).value();
   }
 
   Category AddCategory(std::string_view name, CategoryKind kind,
@@ -328,6 +336,108 @@ TYPED_TEST(RepositoryContractTest, RenameIsRefusedForUnknownOrTakenNames) {
   EXPECT_EQ(unknown.error().code, ErrorCode::kNotFound);
   ASSERT_FALSE(taken.has_value());
   EXPECT_EQ(taken.error().code, ErrorCode::kStorage);
+}
+
+// --- People and debt accounts (ADR-0023)
+// ---------------------------------------------------------------
+
+TYPED_TEST(RepositoryContractTest, StoresPeople) {
+  auto& persons = this->repos_.persons;
+  const Person anna = this->AddPerson("Anna");
+  const Person boris = this->AddPerson("Boris");
+
+  EXPECT_NE(anna.id, boris.id);
+  EXPECT_EQ(anna.name, "Anna");
+  EXPECT_FALSE(anna.archived);
+  EXPECT_EQ(persons.Get(anna.id), anna);
+  EXPECT_EQ(persons.GetByName("Boris"), boris);
+  EXPECT_EQ(persons.List(), (std::vector<Person>{anna, boris}));
+  EXPECT_EQ(persons.Get(PersonId(999)).error().code, ErrorCode::kNotFound);
+  EXPECT_EQ(persons.GetByName("anna").error().code, ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest, StorageRejectsDuplicatePersonNames) {
+  auto& persons = this->repos_.persons;
+  const Person anna = this->AddPerson("Anna");
+  const Person boris = this->AddPerson("Boris");
+
+  EXPECT_EQ(persons.Add("Anna").error().code, ErrorCode::kStorage);
+  EXPECT_EQ(persons.Rename(boris.id, "Anna").error().code, ErrorCode::kStorage);
+  ASSERT_TRUE(persons.Rename(anna.id, "Anya"));
+  EXPECT_EQ(persons.Get(anna.id)->name, "Anya");
+  EXPECT_EQ(persons.Rename(PersonId(999), "X").error().code,
+            ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest, StoresDebtAccounts) {
+  auto& accounts = this->repos_.accounts;
+  const Person anna = this->AddPerson("Anna");
+
+  const Result<Account> eur = accounts.AddDebtAccount(anna.id, kEur);
+
+  ASSERT_TRUE(eur.has_value()) << eur.error().message;
+  EXPECT_EQ(eur->person_id, anna.id);
+  EXPECT_TRUE(eur->is_debt());
+  EXPECT_EQ(eur->name, "");
+  EXPECT_EQ(eur->currency, kEur);
+  EXPECT_TRUE(eur->allow_negative);
+  EXPECT_FALSE(eur->archived);
+  EXPECT_EQ(accounts.Get(eur->id), eur);
+  EXPECT_EQ(accounts.GetDebtAccount(anna.id, kEur), eur);
+  EXPECT_EQ(accounts.GetDebtAccount(anna.id, kUsd).error().code,
+            ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest, KeepsDebtAccountsApartFromOwnAccounts) {
+  auto& accounts = this->repos_.accounts;
+  const Account cash = this->AddAccount("Cash");
+  const Person anna = this->AddPerson("Anna");
+  const Person boris = this->AddPerson("Boris");
+  const Account anna_eur = accounts.AddDebtAccount(anna.id, kEur).value();
+  const Account boris_eur = accounts.AddDebtAccount(boris.id, kEur).value();
+  const Account anna_usd = accounts.AddDebtAccount(anna.id, kUsd).value();
+
+  EXPECT_EQ(accounts.List(), (std::vector<Account>{cash}));
+  EXPECT_EQ(accounts.ListDebtAccounts(),
+            (std::vector<Account>{anna_eur, boris_eur, anna_usd}));
+  // A debt account has no name to be found by.
+  EXPECT_EQ(accounts.GetByName("").error().code, ErrorCode::kNotFound);
+}
+
+TYPED_TEST(RepositoryContractTest,
+           StorageRejectsASecondDebtAccountInACurrency) {
+  auto& accounts = this->repos_.accounts;
+  const Person anna = this->AddPerson("Anna");
+  ASSERT_TRUE(accounts.AddDebtAccount(anna.id, kEur).has_value());
+
+  const Result<Account> again = accounts.AddDebtAccount(anna.id, kEur);
+
+  ASSERT_FALSE(again.has_value());
+  EXPECT_EQ(again.error().code, ErrorCode::kStorage);
+}
+
+TYPED_TEST(RepositoryContractTest, ArchivesAPersonWithTheirDebtAccounts) {
+  auto& accounts = this->repos_.accounts;
+  auto& persons = this->repos_.persons;
+  const Person anna = this->AddPerson("Anna");
+  const Person boris = this->AddPerson("Boris");
+  const Account anna_eur = accounts.AddDebtAccount(anna.id, kEur).value();
+  const Account anna_usd = accounts.AddDebtAccount(anna.id, kUsd).value();
+  const Account boris_eur = accounts.AddDebtAccount(boris.id, kEur).value();
+
+  ASSERT_TRUE(persons.SetArchived(anna.id, true));
+
+  EXPECT_TRUE(persons.Get(anna.id)->archived);
+  EXPECT_TRUE(accounts.Get(anna_eur.id)->archived);
+  EXPECT_TRUE(accounts.Get(anna_usd.id)->archived);
+  EXPECT_FALSE(accounts.Get(boris_eur.id)->archived);
+
+  ASSERT_TRUE(persons.SetArchived(anna.id, false));
+
+  EXPECT_FALSE(persons.Get(anna.id)->archived);
+  EXPECT_FALSE(accounts.Get(anna_eur.id)->archived);
+  EXPECT_EQ(persons.SetArchived(PersonId(999), true).error().code,
+            ErrorCode::kNotFound);
 }
 
 // --- Categories

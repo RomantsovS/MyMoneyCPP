@@ -28,11 +28,13 @@
 #include "core/error.h"
 #include "core/exchange_rate.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/exchange_rate_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/repositories/setting_repository.h"
 #include "core/strong_id.h"
 
@@ -161,9 +163,54 @@ class InMemoryAccountRepository final : public AccountRepository {
         .currency = account.currency,
         .archived = false,
         .allow_negative = account.allow_negative,
+        .person_id = std::nullopt,
     };
     accounts_.emplace(id, stored);
     return stored;
+  }
+
+  // Like the unique index account_of_person (migration 0007). The person and
+  // the currency are not checked, as the currency of Add() is not.
+  Result<Account> AddDebtAccount(PersonId person_id,
+                                 CurrencyCode currency) override {
+    if (GetDebtAccount(person_id, currency).has_value()) {
+      return MakeError(
+          ErrorCode::kStorage,
+          "UNIQUE constraint failed: account.person_id, account.currency");
+    }
+    const AccountId id(next_id_++);
+    const Account stored{
+        .id = id,
+        .name = "",
+        .currency = currency,
+        .archived = false,
+        .allow_negative = true,
+        .person_id = person_id,
+    };
+    accounts_.emplace(id, stored);
+    return stored;
+  }
+
+  Result<Account> GetDebtAccount(PersonId person_id,
+                                 CurrencyCode currency) override {
+    for (const auto& [id, account] : accounts_) {
+      if (account.person_id == person_id && account.currency == currency) {
+        return account;
+      }
+    }
+    return MakeError(ErrorCode::kNotFound,
+                     std::format("person {} has no account in {}",
+                                 person_id.value(), currency.code()));
+  }
+
+  Result<std::vector<Account>> ListDebtAccounts() override {
+    std::vector<Account> result;
+    for (const auto& [id, account] : accounts_) {
+      if (account.is_debt()) {
+        result.push_back(account);
+      }
+    }
+    return result;
   }
 
   Result<Account> Get(AccountId id) override {
@@ -176,7 +223,8 @@ class InMemoryAccountRepository final : public AccountRepository {
 
   Result<Account> GetByName(std::string_view name) override {
     for (const auto& [id, account] : accounts_) {
-      if (account.name == name) {
+      // A debt account's name is NULL in SQLite: it never matches.
+      if (!account.is_debt() && account.name == name) {
         return account;
       }
     }
@@ -187,7 +235,9 @@ class InMemoryAccountRepository final : public AccountRepository {
   Result<std::vector<Account>> List() override {
     std::vector<Account> result;
     for (const auto& [id, account] : accounts_) {
-      result.push_back(account);
+      if (!account.is_debt()) {
+        result.push_back(account);
+      }
     }
     return result;
   }
@@ -233,6 +283,96 @@ class InMemoryAccountRepository final : public AccountRepository {
 
   std::int64_t next_id_ = 1;
   std::map<AccountId, Account> accounts_;
+};
+
+// Names are unique, like person_name_unique; archiving a person archives
+// their debt accounts, like the trigger person_archived (migration 0007).
+class InMemoryPersonRepository final : public PersonRepository {
+ public:
+  explicit InMemoryPersonRepository(AccountRepository* accounts)
+      : accounts_(accounts) {}
+
+  Result<Person> Add(std::string_view name) override {
+    if (GetByName(name).has_value()) {
+      return MakeError(ErrorCode::kStorage,
+                       "UNIQUE constraint failed: person.name");
+    }
+    const PersonId id(next_id_++);
+    const Person stored{.id = id, .name = std::string(name), .archived = false};
+    persons_.emplace(id, stored);
+    return stored;
+  }
+
+  Result<Person> Get(PersonId id) override {
+    const auto it = persons_.find(id);
+    if (it == persons_.end()) {
+      return NotFound(id);
+    }
+    return it->second;
+  }
+
+  Result<Person> GetByName(std::string_view name) override {
+    for (const auto& [id, person] : persons_) {
+      if (person.name == name) {
+        return person;
+      }
+    }
+    return MakeError(ErrorCode::kNotFound,
+                     std::format("no person named '{}'", name));
+  }
+
+  Result<std::vector<Person>> List() override {
+    std::vector<Person> result;
+    for (const auto& [id, person] : persons_) {
+      result.push_back(person);
+    }
+    return result;
+  }
+
+  Status Rename(PersonId id, std::string_view name) override {
+    const auto it = persons_.find(id);
+    if (it == persons_.end()) {
+      return NotFound(id);
+    }
+    if (const Result<Person> other = GetByName(name);
+        other.has_value() && other->id != id) {
+      return MakeError(ErrorCode::kStorage,
+                       "UNIQUE constraint failed: person.name");
+    }
+    it->second.name = std::string(name);
+    return {};
+  }
+
+  Status SetArchived(PersonId id, bool archived) override {
+    const auto it = persons_.find(id);
+    if (it == persons_.end()) {
+      return NotFound(id);
+    }
+    it->second.archived = archived;
+    const Result<std::vector<Account>> debts = accounts_->ListDebtAccounts();
+    if (!debts) {
+      return std::unexpected(debts.error());
+    }
+    for (const Account& account : *debts) {
+      if (account.person_id == id) {
+        if (Status status = accounts_->SetArchived(account.id, archived);
+            !status) {
+          return status;
+        }
+      }
+    }
+    return {};
+  }
+
+ private:
+  static std::unexpected<Error> NotFound(PersonId id) {
+    return MakeError(ErrorCode::kNotFound,
+                     std::format("no person with id {}", id.value()));
+  }
+
+  AccountRepository* accounts_;
+  std::int64_t next_id_ = 1;
+  std::map<PersonId, Person> persons_;
 };
 
 class InMemoryCategoryRepository final : public CategoryRepository {

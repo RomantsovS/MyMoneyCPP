@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/account.h"
+#include "core/currency_code.h"
 #include "core/error.h"
 #include "core/repositories/account_repository.h"
 #include "core/strong_id.h"
@@ -21,6 +22,11 @@ class SqliteAccountRepository final : public core::AccountRepository {
   core::Result<core::Account> Get(core::AccountId id) override;
   core::Result<core::Account> GetByName(std::string_view name) override;
   core::Result<std::vector<core::Account>> List() override;
+  core::Result<core::Account> AddDebtAccount(
+      core::PersonId person_id, core::CurrencyCode currency) override;
+  core::Result<core::Account> GetDebtAccount(
+      core::PersonId person_id, core::CurrencyCode currency) override;
+  core::Result<std::vector<core::Account>> ListDebtAccounts() override;
   core::Status SetArchived(core::AccountId id, bool archived) override;
   core::Status SetAllowNegative(core::AccountId id,
                                 bool allow_negative) override;

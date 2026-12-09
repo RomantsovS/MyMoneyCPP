@@ -5,6 +5,7 @@
 #include "core/account.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/person.h"
 #include "core/services_test_base.h"
 #include "core/strong_id.h"
 #include "core/test_util.h"
@@ -133,6 +134,27 @@ TEST_F(AccountServiceTest, RenameFollowsTheNameRules) {
   ASSERT_FALSE(unknown.has_value());
   EXPECT_EQ(unknown.error().code, ErrorCode::kNotFound);
   EXPECT_EQ(accounts_.Get(card.id)->name, "Card");
+}
+
+// A person's debt account (ADR-0023) is changed only through its person.
+TEST_F(AccountServiceTest, LeavesDebtAccountsToTheirPerson) {
+  const Person anna = person_service_.Create("Anna").value();
+  const Account debt = debt_service_.DebtAccount(anna.id, kEur).value();
+
+  const Result<Account> renamed = account_service_.Rename(debt.id, "Anna");
+  const Status archived = account_service_.Archive(debt.id);
+  const Status unarchived = account_service_.Unarchive(debt.id);
+  const Status warns = account_service_.SetAllowNegative(debt.id, false);
+
+  ASSERT_FALSE(renamed.has_value());
+  EXPECT_EQ(renamed.error().code, ErrorCode::kRuleViolation);
+  ASSERT_FALSE(archived.has_value());
+  EXPECT_EQ(archived.error().code, ErrorCode::kRuleViolation);
+  ASSERT_FALSE(unarchived.has_value());
+  EXPECT_EQ(unarchived.error().code, ErrorCode::kRuleViolation);
+  ASSERT_FALSE(warns.has_value());
+  EXPECT_EQ(warns.error().code, ErrorCode::kRuleViolation);
+  EXPECT_EQ(accounts_.Get(debt.id), debt);
 }
 
 }  // namespace

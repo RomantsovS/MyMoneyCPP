@@ -27,10 +27,12 @@ class StrongId {
 struct AccountIdTag {};
 struct CategoryIdTag {};
 struct OperationIdTag {};
+struct PersonIdTag {};
 
 using AccountId = StrongId<AccountIdTag>;
 using CategoryId = StrongId<CategoryIdTag>;
 using OperationId = StrongId<OperationIdTag>;
+using PersonId = StrongId<PersonIdTag>;
 
 }  // namespace mymoney::core
 

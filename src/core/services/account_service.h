@@ -22,6 +22,9 @@ class AccountService {
   [[nodiscard]] Result<Account> Create(const NewAccount& account);
 
   // A new name follows the rules of Create(); keeping the old name is fine.
+  // The methods below change only your own accounts: for a person's debt
+  // account (ADR-0023) they return kRuleViolation - it has no name, is
+  // archived with its person and always may go below zero.
   [[nodiscard]] Result<Account> Rename(AccountId id, std::string_view name);
   // An archived account keeps its history but gets no new operations.
   [[nodiscard]] Status Archive(AccountId id);
@@ -31,6 +34,10 @@ class AccountService {
   [[nodiscard]] Status SetAllowNegative(AccountId id, bool allow_negative);
 
  private:
+  // Your own account `id`; kRuleViolation with `refusal` for a debt account.
+  [[nodiscard]] Result<Account> GetOwnAccount(AccountId id,
+                                              std::string_view refusal);
+
   CurrencyRepository* currencies_;
   AccountRepository* accounts_;
 };

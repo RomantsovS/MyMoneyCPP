@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include "core/account.h"
 #include "core/category.h"
 #include "core/currency.h"
 #include "core/currency_code.h"
@@ -303,6 +304,58 @@ TEST(RefundsMigrationTest, KeepsOperationsAndTheirMovements) {
   // ON DELETE CASCADE of movement.operation_id points to the new table.
   ASSERT_TRUE(operations.Delete(core::OperationId(5)));
   EXPECT_EQ(operations.SumMovements(core::AccountId(2), std::nullopt), 0);
+}
+
+// Migration 0007 (ADR-0023) rebuilds the account table: every account keeps
+// its id and data and is your own; movements still refer to it.
+TEST(PeopleMigrationTest, KeepsAccountsAsOwnAccounts) {
+  sqlite::Database db = sqlite::Database::Open(":memory:").value();
+  ASSERT_TRUE(db.Execute("PRAGMA foreign_keys = ON"));
+  ASSERT_TRUE(ApplyMigrations(db, EmbeddedMigrationScripts().first(6)));
+  const core::Status setup = db.Execute(R"sql(
+      INSERT INTO currency (code, minor_digits) VALUES ('EUR', 2);
+      INSERT INTO account (id, name, currency, archived, allow_negative)
+      VALUES (1, 'Cash', 'EUR', 0, 0), (4, 'Visa', 'EUR', 1, 1);
+      INSERT INTO category (id, name, kind) VALUES (1, 'Food', 'expense');
+      INSERT INTO operation (id, date, type) VALUES (1, '2026-12-01', 'expense');
+      INSERT INTO movement (operation_id, account_id, category_id, amount_minor)
+      VALUES (1, 4, 1, -1250);
+  )sql");
+  ASSERT_TRUE(setup.has_value()) << setup.error().message;
+
+  const core::Status migrated = ApplyMigrations(db, EmbeddedMigrationScripts());
+  ASSERT_TRUE(migrated.has_value()) << migrated.error().message;
+
+  SqliteAccountRepository accounts(&db);
+  const core::Result<core::Account> visa = accounts.Get(core::AccountId(4));
+  ASSERT_TRUE(visa.has_value()) << visa.error().message;
+  EXPECT_EQ(visa->name, "Visa");
+  EXPECT_TRUE(visa->archived);
+  EXPECT_TRUE(visa->allow_negative);
+  EXPECT_FALSE(visa->is_debt());
+  EXPECT_EQ(accounts.List()->size(), 2U);
+  SqliteOperationRepository operations(&db);
+  EXPECT_EQ(operations.SumMovements(core::AccountId(4), std::nullopt), -1250);
+
+  // Names are still unique; movements still need an existing account.
+  EXPECT_TRUE(ForeignKeysOn(db));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO account (name, currency) VALUES ('Cash', 'EUR')"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO movement (operation_id, account_id, amount_minor) "
+      "VALUES (1, 99, 5)"));
+  // An account has a name or a person, never both or neither; a debt account
+  // may go below zero.
+  ASSERT_TRUE(db.Execute("INSERT INTO person (id, name) VALUES (1, 'Anna')"));
+  EXPECT_FALSE(db.Execute("INSERT INTO account (currency) VALUES ('EUR')"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO account (name, currency, person_id, allow_negative) "
+      "VALUES ('Anna', 'EUR', 1, 1)"));
+  EXPECT_FALSE(db.Execute(
+      "INSERT INTO account (currency, person_id) VALUES ('EUR', 1)"));
+  EXPECT_TRUE(
+      db.Execute("INSERT INTO account (currency, person_id, allow_negative) "
+                 "VALUES ('EUR', 1, 1)"));
 }
 
 }  // namespace

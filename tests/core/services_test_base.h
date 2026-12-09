@@ -15,7 +15,9 @@
 #include "core/services/account_service.h"
 #include "core/services/balance_service.h"
 #include "core/services/category_service.h"
+#include "core/services/debt_service.h"
 #include "core/services/operation_service.h"
+#include "core/services/person_service.h"
 #include "core/services/refund_service.h"
 #include "core/strong_id.h"
 #include "core/test_util.h"
@@ -61,12 +63,15 @@ class ServicesTestBase : public ::testing::Test {
   InMemoryAccountRepository accounts_;
   InMemoryCategoryRepository categories_;
   InMemoryOperationRepository operations_{&categories_};
+  InMemoryPersonRepository persons_{&accounts_};
 
   AccountService account_service_{&currencies_, &accounts_};
   CategoryService category_service_{&categories_};
   OperationService operation_service_{&accounts_, &categories_, &operations_};
   BalanceService balance_service_{&accounts_, &operations_};
   RefundService refund_service_{&operations_};
+  PersonService person_service_{&persons_, &accounts_, &operations_};
+  DebtService debt_service_{&persons_, &accounts_, &currencies_};
 };
 
 }  // namespace mymoney::core::test

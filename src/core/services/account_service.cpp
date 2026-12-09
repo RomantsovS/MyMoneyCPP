@@ -1,5 +1,6 @@
 #include "core/services/account_service.h"
 
+#include <expected>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,8 +34,18 @@ Result<Account> AccountService::Create(const NewAccount& account) {
           [&](const Currency& /*known*/) { return accounts_->Add(account); });
 }
 
-Result<Account> AccountService::Rename(AccountId id, std::string_view name) {
+Result<Account> AccountService::GetOwnAccount(AccountId id,
+                                              std::string_view refusal) {
   Result<Account> account = accounts_->Get(id);
+  if (account && account->is_debt()) {
+    return MakeError(ErrorCode::kRuleViolation, std::string(refusal));
+  }
+  return account;
+}
+
+Result<Account> AccountService::Rename(AccountId id, std::string_view name) {
+  Result<Account> account =
+      GetOwnAccount(id, "a person's debt account has no name of its own");
   if (!account || account->name == name) {
     return account;  // unknown id, or nothing to change
   }
@@ -50,15 +61,26 @@ Result<Account> AccountService::Rename(AccountId id, std::string_view name) {
 }
 
 Status AccountService::Archive(AccountId id) {
-  return accounts_->SetArchived(id, true);
+  return GetOwnAccount(id,
+                       "a person's debt account is archived with the person")
+      .and_then([&](const Account& /*own*/) {
+        return accounts_->SetArchived(id, true);
+      });
 }
 
 Status AccountService::Unarchive(AccountId id) {
-  return accounts_->SetArchived(id, false);
+  return GetOwnAccount(id,
+                       "a person's debt account is archived with the person")
+      .and_then([&](const Account& /*own*/) {
+        return accounts_->SetArchived(id, false);
+      });
 }
 
 Status AccountService::SetAllowNegative(AccountId id, bool allow_negative) {
-  return accounts_->SetAllowNegative(id, allow_negative);
+  return GetOwnAccount(id, "a person's debt account always may go below zero")
+      .and_then([&](const Account& /*own*/) {
+        return accounts_->SetAllowNegative(id, allow_negative);
+      });
 }
 
 }  // namespace mymoney::core
