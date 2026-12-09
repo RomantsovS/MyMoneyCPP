@@ -27,6 +27,7 @@
 #include "ui/controllers/category_editor.h"
 #include "ui/controllers/currency_editor.h"
 #include "ui/controllers/operation_editor.h"
+#include "ui/controllers/person_editor.h"
 #include "ui/controllers/rate_downloader.h"
 #include "ui/controllers/rate_editor.h"
 #include "ui/date_convert.h"
@@ -37,6 +38,7 @@
 #include "ui/models/currency_list_model.h"
 #include "ui/models/currency_rates_model.h"
 #include "ui/models/journal_model.h"
+#include "ui/models/people_model.h"
 #include "ui/network_fetch.h"
 #include "ui/singleton_instance.h"
 
@@ -56,6 +58,8 @@ using mymoney::ui::CurrencyListModel;
 using mymoney::ui::CurrencyRatesModel;
 using mymoney::ui::JournalModel;
 using mymoney::ui::OperationEditor;
+using mymoney::ui::PeopleModel;
+using mymoney::ui::PersonEditor;
 using mymoney::ui::RateDownloader;
 using mymoney::ui::RateEditor;
 using mymoney::ui::SingletonInstance;
@@ -117,14 +121,15 @@ int main(int argc, char* argv[]) {
                                  mymoney::ui::LocalToday);
   AccountEditor account_editor(services.accounts(), services.account_service());
   CurrencyEditor currency_editor(services.currencies());
-  AccountPickerModel account_picker(services.accounts());
+  AccountPickerModel account_picker(services.accounts(), services.persons(),
+                                    services.balance_service());
   CategoryPickerModel category_picker(services.categories());
   CategoryTreeModel category_tree(services.categories());
   CategoryEditor category_editor(services.categories(),
                                  services.category_service());
   JournalModel journal(services.accounts(), services.categories(),
                        services.currencies(), services.operations(),
-                       mymoney::ui::LocalToday);
+                       services.persons(), mymoney::ui::LocalToday);
   OperationEditor operation_editor(
       {
           .accounts = services.accounts(),
@@ -135,8 +140,18 @@ int main(int argc, char* argv[]) {
           .balance_service = services.balance_service(),
           .conversion_service = services.conversion_service(),
           .refund_service = services.refund_service(),
+          .persons = services.persons(),
+          .debt_service = services.debt_service(),
       },
       mymoney::ui::LocalToday);
+  PeopleModel people(services.persons(), services.accounts(),
+                     services.currencies(), services.balance_service(),
+                     services.conversion_service(), mymoney::ui::LocalToday);
+  PersonEditor person_editor(services.persons(), services.person_service());
+  // The People tab's totals use the Accounts page's display currency.
+  QObject::connect(&account_list, &AccountListModel::loaded, &people, [&] {
+    people.setDisplayCurrency(account_list.displayCurrency());
+  });
   account_list.reload();
   currency_list.reload();
   currency_rates.reload();
@@ -160,6 +175,10 @@ int main(int argc, char* argv[]) {
                    &CurrencyRatesModel::reload);
   QObject::connect(&rate_editor, &RateEditor::saved, &account_list,
                    &AccountListModel::reload);
+  QObject::connect(&rate_downloader, &RateDownloader::updated, &people,
+                   &PeopleModel::reload);
+  QObject::connect(&rate_editor, &RateEditor::saved, &people,
+                   &PeopleModel::reload);
   QObject::connect(&category_editor, &CategoryEditor::saved, &category_tree,
                    &CategoryTreeModel::reload);
   // A new operation changes balances.
@@ -171,6 +190,14 @@ int main(int argc, char* argv[]) {
   QObject::connect(&account_editor, &AccountEditor::saved, &journal,
                    &JournalModel::reload);
   QObject::connect(&category_editor, &CategoryEditor::saved, &journal,
+                   &JournalModel::reload);
+  // Debts change with operations; names and the archived flag with the
+  // person form.
+  QObject::connect(&operation_editor, &OperationEditor::saved, &people,
+                   &PeopleModel::reload);
+  QObject::connect(&person_editor, &PersonEditor::saved, &people,
+                   &PeopleModel::reload);
+  QObject::connect(&person_editor, &PersonEditor::saved, &journal,
                    &JournalModel::reload);
 
   // D12, option B: QML gets exactly these objects as its singletons.
@@ -199,6 +226,9 @@ int main(int argc, char* argv[]) {
       &rate_editor);
   const SingletonInstance<RateDownloader>::Registration rate_downloader_qml(
       &rate_downloader);
+  const SingletonInstance<PeopleModel>::Registration people_qml(&people);
+  const SingletonInstance<PersonEditor>::Registration person_editor_qml(
+      &person_editor);
 
   // On start, unless a download already worked today (ADR-0020). It runs
   // while the event loop runs; a failure shows on the Currencies page.

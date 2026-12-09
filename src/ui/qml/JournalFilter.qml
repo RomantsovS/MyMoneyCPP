@@ -4,8 +4,8 @@ import QtQuick.Layouts
 
 import MyMoney.UI
 
-// The journal's filters (ADR-0019): an account, a category or group, and a
-// comment text. The text searches the whole history, so it is applied on
+// The journal's filters (ADR-0019): an account, a person (ADR-0023), a
+// category or group, and a comment text. The text searches the whole history, so it is applied on
 // Enter or when the dialog closes, not on every keystroke.
 Dialog {
     id: dialog
@@ -41,6 +41,18 @@ Dialog {
             valueRole: "id"
             currentIndex: indexOfValue(JournalModel.accountId)
             onActivated: JournalModel.accountId = currentValue
+        }
+
+        Label {
+            text: qsTr("Person")
+        }
+        ComboBox {
+            Layout.fillWidth: true
+            model: JournalModel.personChoices
+            textRole: "name"
+            valueRole: "id"
+            currentIndex: indexOfValue(JournalModel.personId)
+            onActivated: JournalModel.personId = currentValue
         }
 
         Label {

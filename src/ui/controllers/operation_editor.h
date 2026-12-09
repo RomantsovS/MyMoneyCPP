@@ -21,12 +21,15 @@
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/services/balance_service.h"
 #include "core/services/conversion_service.h"
+#include "core/services/debt_service.h"
 #include "core/services/operation_service.h"
 #include "core/services/refund_service.h"
 #include "core/strong_id.h"
@@ -87,8 +90,23 @@ class OperationEditor : public QObject {
   // The currency the account picker is limited to; empty: any.
   Q_PROPERTY(QString requiredCurrencyCode READ requiredCurrencyCode NOTIFY
                  changed FINAL)
-  // A stored expense on an active account is edited: startRefund() works.
+  // A stored expense on an active account, without shares, is edited:
+  // startRefund() works.
   Q_PROPERTY(bool canRefund READ canRefund NOTIFY changed FINAL)
+  // A joint expense (ADR-0023): the people who share it, as maps
+  // {personId, name, amountText}, in order; only an expense has shares.
+  // sharesChanged is not emitted while a share's amount is typed, so the
+  // form keeps its fields (and the focus).
+  Q_PROPERTY(bool canShare READ canShare NOTIFY changed FINAL)
+  Q_PROPERTY(QVariantList shares READ shares NOTIFY sharesChanged FINAL)
+  // The active people not sharing yet, maps {personId, name}: "Split with…".
+  Q_PROPERTY(
+      QVariantList peopleToShare READ peopleToShare NOTIFY sharesChanged FINAL)
+  // What is left for you: the amount minus the shares, e.g. "30.00"; empty
+  // without shares or a readable amount.
+  Q_PROPERTY(QString yourShareText READ yourShareText NOTIFY changed FINAL)
+  // The shares add up to more than the amount: the form cannot be saved.
+  Q_PROPERTY(bool sharesTooLarge READ sharesTooLarge NOTIFY changed FINAL)
   // Up to kRecentCategoryCount maps {categoryId, name}, newest first.
   Q_PROPERTY(
       QVariantList recentCategories READ recentCategories NOTIFY changed FINAL)
@@ -133,6 +151,8 @@ class OperationEditor : public QObject {
     core::BalanceService* balance_service;
     core::ConversionService* conversion_service;
     core::RefundService* refund_service;
+    core::PersonRepository* persons;
+    core::DebtService* debt_service;
   };
 
   // `today` gives the current date (injected so tests are repeatable).
@@ -174,6 +194,11 @@ class OperationEditor : public QObject {
   [[nodiscard]] bool isLinkedRefund() const { return refund_of_.has_value(); }
   [[nodiscard]] QString requiredCurrencyCode() const;
   [[nodiscard]] bool canRefund() const;
+  [[nodiscard]] bool canShare() const;
+  [[nodiscard]] QVariantList shares() const;
+  [[nodiscard]] QVariantList peopleToShare() const;
+  [[nodiscard]] QString yourShareText() const;
+  [[nodiscard]] bool sharesTooLarge() const;
   [[nodiscard]] QVariantList recentCategories() const {
     return recent_categories_;
   }
@@ -206,6 +231,18 @@ class OperationEditor : public QObject {
   Q_INVOKABLE void chooseAccount(qint64 account_id);
   Q_INVOKABLE void chooseToAccount(qint64 account_id);
   Q_INVOKABLE void chooseCategory(qint64 category_id);
+  // A person as a side of a transfer (ADR-0023): their debt account in the
+  // other side's currency, created if they have none in it yet.
+  Q_INVOKABLE void choosePerson(qint64 person_id);
+  Q_INVOKABLE void chooseToPerson(qint64 person_id);
+  // The shares of a joint expense (ADR-0023). addShare() adds an active
+  // person with an empty amount; the others ignore an index out of range.
+  Q_INVOKABLE void addShare(qint64 person_id);
+  Q_INVOKABLE void removeShare(int index);
+  Q_INVOKABLE void setShareAmount(int index, const QString& text);
+  // Divides the amount equally between you and the people sharing it: they
+  // get it rounded down to the minor unit, the rest is yours.
+  Q_INVOKABLE void splitEqually();
   Q_INVOKABLE void setToday();
   Q_INVOKABLE void setYesterday();
   // From the calendar, as numbers (month 1..12): a JavaScript Date would be a
@@ -225,6 +262,7 @@ class OperationEditor : public QObject {
 
  signals:
   void changed();
+  void sharesChanged();
   void saved();
 
  private:
@@ -233,6 +271,13 @@ class OperationEditor : public QObject {
   struct ChosenAccount {
     core::Account account;
     int minor_digits;
+    QString label;  // its name, or "Anna · EUR" for a person's account
+  };
+
+  // One person sharing an expense, and their amount as typed.
+  struct ShareRow {
+    core::Person person;
+    QString amount_text;
   };
 
   [[nodiscard]] std::optional<ChosenAccount> LoadAccount(
@@ -251,6 +296,18 @@ class OperationEditor : public QObject {
   // changed, and fetches the market rate for the date.
   void UpdateLinkedFields();
   [[nodiscard]] core::Result<core::OperationDraft> BuildDraft() const;
+  // The shares as the core takes them: each person's debt account in the
+  // payer's currency, created if needed.
+  [[nodiscard]] core::Result<std::vector<core::Share>> BuildShares(
+      const ChosenAccount& payer) const;
+  // The minor units of the amount and of the shares, if all can be read.
+  [[nodiscard]] std::optional<std::int64_t> AmountMinorUnits() const;
+  [[nodiscard]] std::optional<std::int64_t> SharesMinorUnits() const;
+  // The person's debt account in `currency` as a ChosenAccount.
+  [[nodiscard]] std::optional<ChosenAccount> PersonAccount(
+      qint64 person_id, core::CurrencyCode currency) const;
+  // Reads the shares of a stored joint expense into shares_.
+  void LoadShares(const core::OperationDraft& draft, int minor_digits);
   // The amount of a stored operation for a message, e.g. "12.50 EUR".
   [[nodiscard]] QString AmountText(const core::Operation& operation) const;
   // The warning lines of saving `draft` (ADR-0021, ADR-0022).
@@ -282,6 +339,7 @@ class OperationEditor : public QObject {
   std::optional<ChosenAccount> account_;
   std::optional<ChosenAccount> to_account_;
   std::optional<core::Category> category_;
+  std::vector<ShareRow> shares_;
   QVariantList recent_categories_;
   std::chrono::year_month_day date_{};  // set to today by the constructor
   bool accounts_chosen_ = false;  // the user picked an account in this form

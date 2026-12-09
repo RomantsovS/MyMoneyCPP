@@ -9,7 +9,7 @@ import QtQuick.Layouts
 import MyMoney.UI
 
 // The operation form (ADR-0017): an expense, an income, a transfer or a
-// refund (ADR-0022). The amount has the focus when the page opens, the
+// refund (ADR-0022); an expense may be shared with people (ADR-0023). The amount has the focus when the page opens, the
 // account and the date are pre-filled, a recent category is one tap. The
 // state lives in the OperationEditor singleton; this page only binds to it.
 Page {
@@ -260,6 +260,67 @@ Page {
                 })
             }
 
+            // A joint expense (ADR-0023): who shares it and how much each
+            // of them owes you.
+            Repeater {
+                model: OperationEditor.canShare ? OperationEditor.shares : []
+
+                delegate: RowLayout {
+                    id: shareRow
+
+                    // A map {personId, name, amountText} (OperationEditor).
+                    required property var modelData
+                    required property int index
+
+                    Layout.fillWidth: true
+
+                    Label {
+                        text: shareRow.modelData.name
+                        elide: Label.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    TextField {
+                        Layout.preferredWidth: 120
+                        horizontalAlignment: Text.AlignRight
+                        placeholderText: qsTr("Amount")
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        text: shareRow.modelData.amountText
+                        onTextEdited: OperationEditor.setShareAmount(shareRow.index, text)
+                    }
+                    ToolButton {
+                        text: "✕"
+                        focusPolicy: Qt.NoFocus
+                        onClicked: OperationEditor.removeShare(shareRow.index)
+                    }
+                }
+            }
+
+            RowLayout {
+                visible: OperationEditor.canShare
+                Layout.fillWidth: true
+
+                Button {
+                    text: qsTr("Split with…")
+                    flat: true
+                    enabled: OperationEditor.peopleToShare.length > 0
+                    onClicked: sharePicker.open()
+                }
+                Button {
+                    visible: OperationEditor.shares.length > 0
+                    text: qsTr("Split equally")
+                    flat: true
+                    onClicked: OperationEditor.splitEqually()
+                }
+            }
+
+            Label {
+                visible: OperationEditor.canShare && OperationEditor.yourShareText !== ""
+                Layout.fillWidth: true
+                color: OperationEditor.sharesTooLarge ? Material.color(Material.Red) : Material.foreground
+                wrapMode: Text.Wrap
+                text: OperationEditor.sharesTooLarge ? qsTr("The shares are more than the amount.") : qsTr("Your share: %1").arg(OperationEditor.yourShareText)
+            }
+
             RowLayout {
                 Layout.fillWidth: true
 
@@ -372,6 +433,41 @@ Page {
             const done = deleting ? OperationEditor.deleteOperation(true) : OperationEditor.save(true);
             if (done)
                 page.StackView.view.pop();
+        }
+    }
+
+    // "Split with…": the active people who do not share the expense yet.
+    Dialog {
+        id: sharePicker
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(page.width - 32, 400)
+        modal: true
+        // The Android back rules as for confirmDelete.
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnReleaseOutside
+        title: qsTr("Split with")
+        standardButtons: Dialog.Cancel
+
+        ColumnLayout {
+            width: sharePicker.availableWidth
+
+            Repeater {
+                model: OperationEditor.peopleToShare
+
+                delegate: ItemDelegate {
+                    // A map {personId, name} (OperationEditor).
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    text: modelData.name
+                    onClicked: {
+                        OperationEditor.addShare(modelData.personId);
+                        sharePicker.close();
+                    }
+                }
+            }
         }
     }
 

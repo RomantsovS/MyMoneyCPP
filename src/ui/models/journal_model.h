@@ -23,6 +23,7 @@
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
 
 class QJSEngine;
@@ -31,8 +32,9 @@ class QQmlEngine;
 namespace mymoney::ui {
 
 // The Journal tab (ADR-0019): the operations of one month, newest first, with
-// a day text for the ListView sections. Filters: an account, a category or
-// group, and a comment text. While a comment text is set the month is
+// a day text for the ListView sections. Filters: an account, a person (any
+// of their debt accounts, ADR-0023), a category or group, and a comment
+// text. While a comment text is set the month is
 // ignored: the whole history is searched, at most kSearchLimit results. The
 // filters run in SQL (OperationFilter); every change reloads the model.
 class JournalModel : public QAbstractListModel {
@@ -46,6 +48,10 @@ class JournalModel : public QAbstractListModel {
   Q_PROPERTY(
       qint64 accountId READ accountId WRITE setAccountId NOTIFY loaded FINAL)
   Q_PROPERTY(QString accountName READ accountName NOTIFY loaded FINAL)
+  // -1: anyone. Set by the People tab and the filter dialog.
+  Q_PROPERTY(
+      qint64 personId READ personId WRITE setPersonId NOTIFY loaded FINAL)
+  Q_PROPERTY(QString personName READ personName NOTIFY loaded FINAL)
   Q_PROPERTY(
       qint64 categoryId READ categoryId WRITE setCategoryId NOTIFY loaded FINAL)
   Q_PROPERTY(QString categoryName READ categoryName NOTIFY loaded FINAL)
@@ -63,6 +69,8 @@ class JournalModel : public QAbstractListModel {
       QVariantList accountChoices READ accountChoices NOTIFY loaded FINAL)
   Q_PROPERTY(
       QVariantList categoryChoices READ categoryChoices NOTIFY loaded FINAL)
+  // "Anyone", then every person, archived ones too.
+  Q_PROPERTY(QVariantList personChoices READ personChoices NOTIFY loaded FINAL)
   Q_PROPERTY(QString errorText READ errorText NOTIFY loaded FINAL)
 
  public:
@@ -81,13 +89,16 @@ class JournalModel : public QAbstractListModel {
   // whether the refunds are more than the expense (the warning colour).
   static constexpr int kRefundNoteRole = Qt::UserRole + 8;
   static constexpr int kOverRefundedRole = Qt::UserRole + 9;
+  // A joint expense (ADR-0023): "your share 30.00 · Anna 30.00, Boris 30.00".
+  static constexpr int kSharesNoteRole = Qt::UserRole + 10;
 
   using TodayFunction = std::function<std::chrono::year_month_day()>;
 
   // What a row needs to know about an account (used by reload()'s helpers).
   struct AccountInfo {
-    QString name;
+    QString name;  // "Anna · EUR" for a person's account
     int minor_digits;
+    QString person;  // the person's name; empty for your own account
   };
 
   // The repositories are not owned and must outlive the model. `today` gives
@@ -96,7 +107,8 @@ class JournalModel : public QAbstractListModel {
   JournalModel(core::AccountRepository* accounts,
                core::CategoryRepository* categories,
                core::CurrencyRepository* currencies,
-               core::OperationRepository* operations, TodayFunction today,
+               core::OperationRepository* operations,
+               core::PersonRepository* persons, TodayFunction today,
                QObject* parent = nullptr);
 
   // For the QML engine (see SingletonInstance).
@@ -114,6 +126,9 @@ class JournalModel : public QAbstractListModel {
   [[nodiscard]] qint64 accountId() const { return account_id_; }
   void setAccountId(qint64 account_id);
   [[nodiscard]] QString accountName() const;
+  [[nodiscard]] qint64 personId() const { return person_id_; }
+  void setPersonId(qint64 person_id);
+  [[nodiscard]] QString personName() const;
   [[nodiscard]] qint64 categoryId() const { return category_id_; }
   void setCategoryId(qint64 category_id);
   [[nodiscard]] QString categoryName() const;
@@ -130,6 +145,7 @@ class JournalModel : public QAbstractListModel {
   [[nodiscard]] QVariantList categoryChoices() const {
     return category_choices_;
   }
+  [[nodiscard]] QVariantList personChoices() const { return person_choices_; }
   // Empty unless the last reload() failed.
   [[nodiscard]] QString errorText() const { return error_text_; }
 
@@ -153,6 +169,7 @@ class JournalModel : public QAbstractListModel {
     QString comment;
     QString refund_note;
     bool over_refunded = false;
+    QString shares_note;
   };
 
   // The day header: "Today", "Yesterday" or e.g. "Fri, 23 Oct" (with the
@@ -172,16 +189,19 @@ class JournalModel : public QAbstractListModel {
   core::CategoryRepository* categories_;
   core::CurrencyRepository* currencies_;
   core::OperationRepository* operations_;
+  core::PersonRepository* persons_;
   TodayFunction today_;
 
   std::chrono::year_month month_;  // the month shown
   qint64 account_id_ = -1;
+  qint64 person_id_ = -1;
   qint64 category_id_ = -1;
   QString comment_text_;
   bool truncated_ = false;
   std::vector<Row> rows_;
   QVariantList account_choices_;
   QVariantList category_choices_;
+  QVariantList person_choices_;
   QString error_text_;
 };
 

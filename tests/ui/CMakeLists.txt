@@ -11,6 +11,7 @@ add_executable(mymoney_ui_tests
   journal_test.cpp
   money_format_test.cpp
   operation_editor_test.cpp
+  people_test.cpp
   picker_model_test.cpp
   rates_ui_test.cpp
   qt_print.h

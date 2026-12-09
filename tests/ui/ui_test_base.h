@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <gtest/gtest.h>
@@ -14,6 +15,7 @@
 #include "core/currency_code.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/strong_id.h"
 #include "core/test_util.h"
 #include "storage/app_services.h"
@@ -46,6 +48,16 @@ class UiTest : public ::testing::Test {
     return services_.category_service()
         ->Create({.name = std::move(name), .kind = kind, .parent_id = group_id})
         .value();
+  }
+
+  core::Person AddPerson(std::string_view name) {
+    return services_.person_service()->Create(name).value();
+  }
+
+  // The person's debt account in `currency`, created if needed (ADR-0023).
+  core::Account DebtAccount(const core::Person& person,
+                            core::CurrencyCode currency) {
+    return services_.debt_service()->DebtAccount(person.id, currency).value();
   }
 
   core::Category AddGroup(std::string name, core::CategoryKind kind) {

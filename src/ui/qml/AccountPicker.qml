@@ -9,7 +9,9 @@ import QtQuick.Layouts
 import MyMoney.UI
 
 // The account picker (ADR-0017): the active accounts; for a refund of an
-// expense only those in its currency (ADR-0022).
+// expense only those in its currency (ADR-0022). A transfer also offers
+// people (ADR-0023): their debts per currency ("Anna · USD"), and each
+// active person ("Anna": a debt in the other account's currency).
 Page {
     id: page
 
@@ -21,6 +23,7 @@ Page {
 
     Component.onCompleted: {
         AccountPickerModel.currencyCode = page.target === "to" ? "" : OperationEditor.requiredCurrencyCode;
+        AccountPickerModel.includePeople = OperationEditor.type === "transfer";
         AccountPickerModel.reload();
     }
 
@@ -49,11 +52,27 @@ Page {
         clip: true
         model: AccountPickerModel
 
+        // "Accounts" and "People"; only a transfer has both.
+        section.property: AccountPickerModel.includePeople ? "section" : ""
+        section.criteria: ViewSection.FullString
+        section.delegate: Label {
+            required property string section
+
+            width: ListView.view.width
+            leftPadding: 16
+            topPadding: 12
+            bottomPadding: 4
+            font.bold: true
+            color: Material.accent
+            text: section
+        }
+
         delegate: ItemDelegate {
             id: row
 
             // Filled from the model's roles (AccountPickerModel).
             required property double accountId
+            required property double personId
             required property string name
             required property string currency
 
@@ -72,7 +91,13 @@ Page {
             }
 
             onClicked: {
-                if (page.target === "to")
+                // A person without an account yet: their debt in the other
+                // side's currency.
+                if (row.accountId < 0 && page.target === "to")
+                    OperationEditor.chooseToPerson(row.personId);
+                else if (row.accountId < 0)
+                    OperationEditor.choosePerson(row.personId);
+                else if (page.target === "to")
                     OperationEditor.chooseToAccount(row.accountId);
                 else
                     OperationEditor.chooseAccount(row.accountId);

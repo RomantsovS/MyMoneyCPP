@@ -7,6 +7,8 @@
 
 #include "core/account.h"
 #include "core/category.h"
+#include "core/operation.h"
+#include "core/person.h"
 #include "core/test_util.h"
 #include "ui/date_convert.h"
 #include "ui/models/account_picker_model.h"
@@ -93,7 +95,13 @@ class AccountPickerModelTest : public UiTest {
  protected:
   AccountPickerModelTest() { AddCurrency(kEur); }
 
-  AccountPickerModel model_{services_.accounts()};
+  [[nodiscard]] QString Name(int row) const {
+    return model_.data(model_.index(row), AccountPickerModel::kNameRole)
+        .toString();
+  }
+
+  AccountPickerModel model_{services_.accounts(), services_.persons(),
+                            services_.balance_service()};
   QAbstractItemModelTester tester_{
       &model_, QAbstractItemModelTester::FailureReportingMode::Fatal};
 };
@@ -131,6 +139,53 @@ TEST_F(AccountPickerModelTest, CanBeLimitedToOneCurrency) {
   model_.setCurrencyCode({});
   model_.reload();
   EXPECT_EQ(model_.rowCount({}), 2);
+}
+
+// A transfer offers people (ADR-0023): their debts per currency, then each
+// active person for a debt in the other account's currency.
+TEST_F(AccountPickerModelTest, ATransferOffersPeople) {
+  AddCurrency(core::test::kUsd);
+  const core::Account card = AddAccount("Card", kEur);
+  const core::Person anna = AddPerson("Anna");
+  AddPerson("Boris");
+  const core::Person cleo = AddPerson("Cleo");
+  ASSERT_TRUE(services_.person_service()->Archive(cleo.id));
+  // Anna owes 10.00 USD; her EUR account exists but is settled.
+  const core::Account anna_usd = DebtAccount(anna, core::test::kUsd);
+  DebtAccount(anna, kEur);
+  AddIncome(card, 1000);
+  const core::Account dollars = AddAccount("Dollars", core::test::kUsd);
+  AddIncome(dollars, 1000);
+  ASSERT_TRUE(services_.operation_service()->Post(
+      core::OperationDraft::Transfer(Date(2026, 10, 2), dollars.id,
+                                     core::test::Usd(1000), anna_usd.id,
+                                     core::test::Usd(1000), "")
+          .value()));
+
+  model_.reload();
+  ASSERT_EQ(model_.rowCount({}), 2);  // without people
+
+  model_.setIncludePeople(true);
+  model_.reload();
+
+  ASSERT_EQ(model_.rowCount({}), 5);
+  EXPECT_EQ(Name(0), u"Card"_s);
+  EXPECT_EQ(Name(1), u"Dollars"_s);
+  EXPECT_EQ(Name(2), u"Anna · USD"_s);
+  EXPECT_EQ(Name(3), u"Anna"_s);
+  EXPECT_EQ(Name(4), u"Boris"_s);
+  const auto value = [&](int row, int role) {
+    return model_.data(model_.index(row), role);
+  };
+  EXPECT_EQ(value(1, AccountPickerModel::kSectionRole).toString(),
+            u"Accounts"_s);
+  EXPECT_EQ(value(2, AccountPickerModel::kSectionRole).toString(), u"People"_s);
+  EXPECT_EQ(value(2, AccountPickerModel::kAccountIdRole).toLongLong(),
+            anna_usd.id.value());
+  EXPECT_EQ(value(3, AccountPickerModel::kAccountIdRole).toLongLong(), -1);
+  EXPECT_EQ(value(3, AccountPickerModel::kPersonIdRole).toLongLong(),
+            anna.id.value());
+  EXPECT_EQ(value(0, AccountPickerModel::kPersonIdRole).toLongLong(), -1);
 }
 
 TEST(DateConvertTest, RoundTripsCalendarDates) {

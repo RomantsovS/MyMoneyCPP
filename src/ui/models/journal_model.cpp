@@ -20,6 +20,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
@@ -32,10 +33,12 @@
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
 #include "ui/date_convert.h"
 #include "ui/money_format.h"
@@ -78,34 +81,93 @@ QString MonthTitle(std::chrono::year_month month) {
   return QStringLiteral("%1 %2").arg(name).arg(static_cast<int>(month.year()));
 }
 
-// Every account with its name and its currency's decimal places.
-core::Result<AccountNames> LoadAccounts(core::AccountRepository& accounts,
-                                        core::CurrencyRepository& currencies) {
-  return accounts.List().and_then(
-      [&](const std::vector<core::Account>& all) -> core::Result<AccountNames> {
-        AccountNames names;
-        for (const core::Account& account : all) {
-          const core::Result<core::Currency> currency =
-              currencies.Get(account.currency);
-          if (!currency) {
-            return std::unexpected(currency.error());
-          }
-          names.emplace(
-              account.id,
-              AccountInfo{.name = QString::fromStdString(account.name),
-                          .minor_digits = currency->minor_digits()});
-        }
-        return names;
-      });
+// Adds `all` with their names and their currencies' decimal places; a
+// person's account is named "Anna · EUR".
+core::Status AddAccounts(const std::vector<core::Account>& all,
+                         const std::vector<core::Person>& persons,
+                         core::CurrencyRepository& currencies,
+                         AccountNames& names) {
+  for (const core::Account& account : all) {
+    const core::Result<core::Currency> currency =
+        currencies.Get(account.currency);
+    if (!currency) {
+      return std::unexpected(currency.error());
+    }
+    AccountInfo info{
+        .name = QString::fromStdString(account.name),
+        .minor_digits = currency->minor_digits(),
+        .person = {},
+    };
+    if (account.person_id.has_value()) {
+      const auto person =
+          std::ranges::find(persons, *account.person_id, &core::Person::id);
+      info.person = person != persons.end()
+                        ? QString::fromStdString(person->name)
+                        : QString();
+      info.name = QStringLiteral("%1 · %2").arg(
+          info.person, QString::fromUtf8(account.currency.code()));
+    }
+    names.emplace(account.id, std::move(info));
+  }
+  return {};
 }
 
-// "Any account", then every account - also archived ones - in id order.
+// Every account, your own and the people's, with its name and its currency's
+// decimal places.
+core::Result<AccountNames> LoadAccounts(
+    core::AccountRepository& accounts, core::CurrencyRepository& currencies,
+    const std::vector<core::Person>& persons) {
+  AccountNames names;
+  return accounts.List()
+      .and_then([&](const std::vector<core::Account>& own) {
+        return AddAccounts(own, persons, currencies, names);
+      })
+      .and_then([&] { return accounts.ListDebtAccounts(); })
+      .and_then([&](const std::vector<core::Account>& debts) {
+        return AddAccounts(debts, persons, currencies, names);
+      })
+      .transform([&] { return std::move(names); });
+}
+
+// "Any account", then your accounts - also archived ones - in id order.
 QVariantList AccountChoices(const AccountNames& accounts) {
   QVariantList choices{Choice(-1, JournalModel::tr("Any account"))};
   for (const auto& [id, account] : accounts) {
-    choices.append(Choice(id.value(), account.name));
+    if (account.person.isEmpty()) {
+      choices.append(Choice(id.value(), account.name));
+    }
   }
   return choices;
+}
+
+// "Anyone", then every person - also archived ones.
+QVariantList PersonChoices(const std::vector<core::Person>& persons) {
+  QVariantList choices{Choice(-1, JournalModel::tr("Anyone"))};
+  for (const core::Person& person : persons) {
+    choices.append(
+        Choice(person.id.value(), QString::fromStdString(person.name)));
+  }
+  return choices;
+}
+
+// A joint expense (ADR-0023): "your share 30.00 · Anna 30.00, Boris 30.00".
+QString SharesNote(const core::OperationDraft& draft,
+                   const AccountNames& accounts) {
+  if (!draft.has_shares()) {
+    return {};
+  }
+  const core::Movement& paid = draft.movements().front();
+  const int digits = accounts.at(paid.account_id).minor_digits;
+  std::int64_t yours = -paid.amount.minor_units();
+  QStringList others;
+  for (const core::Share& share : draft.shares()) {
+    yours -= share.amount.minor_units();
+    others.append(QStringLiteral("%1 %2").arg(
+        accounts.at(share.account_id).person,
+        FormatMinorUnits(share.amount.minor_units(), digits)));
+  }
+  return JournalModel::tr("your share %1 · %2")
+      .arg(FormatMinorUnits(yours, digits), others.join(QStringLiteral(", ")));
 }
 
 CategoryNames NamesOf(const std::vector<core::Category>& categories) {
@@ -223,16 +285,19 @@ JournalModel::JournalModel(core::AccountRepository* accounts,
                            core::CategoryRepository* categories,
                            core::CurrencyRepository* currencies,
                            core::OperationRepository* operations,
-                           TodayFunction today, QObject* parent)
+                           core::PersonRepository* persons, TodayFunction today,
+                           QObject* parent)
     : QAbstractListModel(parent),
       accounts_(accounts),
       categories_(categories),
       currencies_(currencies),
       operations_(operations),
+      persons_(persons),
       today_(std::move(today)),
       month_(CurrentMonth(today_)) {
   core::Check(accounts_ != nullptr && categories_ != nullptr &&
-                  currencies_ != nullptr && operations_ != nullptr,
+                  currencies_ != nullptr && operations_ != nullptr &&
+                  persons_ != nullptr,
               "JournalModel needs its repositories");
 }
 
@@ -271,6 +336,8 @@ QVariant JournalModel::data(const QModelIndex& index, int role) const {
       return row.refund_note;
     case kOverRefundedRole:
       return row.over_refunded;
+    case kSharesNoteRole:
+      return row.shares_note;
     default:
       return {};
   }
@@ -287,6 +354,7 @@ QHash<int, QByteArray> JournalModel::roleNames() const {
       {kCommentRole, "comment"},
       {kRefundNoteRole, "refundNote"},
       {kOverRefundedRole, "overRefunded"},
+      {kSharesNoteRole, "sharesNote"},
   };
 }
 
@@ -309,6 +377,23 @@ QString JournalModel::accountName() const {
   for (const QVariant& choice : account_choices_) {
     const QVariantMap map = choice.toMap();
     if (map.value(QStringLiteral("id")).toLongLong() == account_id_) {
+      return map.value(QStringLiteral("name")).toString();
+    }
+  }
+  return {};
+}
+
+void JournalModel::setPersonId(qint64 person_id) {
+  if (person_id != person_id_) {
+    person_id_ = person_id;
+    reload();
+  }
+}
+
+QString JournalModel::personName() const {
+  for (const QVariant& choice : person_choices_) {
+    const QVariantMap map = choice.toMap();
+    if (map.value(QStringLiteral("id")).toLongLong() == person_id_) {
       return map.value(QStringLiteral("name")).toString();
     }
   }
@@ -353,11 +438,17 @@ void JournalModel::reload() {
   std::vector<Row> rows;
   QVariantList account_choices;
   QVariantList category_choices;
+  QVariantList person_choices;
   bool truncated = false;
 
   // The names behind the ids, then the operations.
+  const core::Result<std::vector<core::Person>> persons = persons_->List();
   const core::Status status =
-      LoadAccounts(*accounts_, *currencies_)
+      persons
+          .and_then([&](const std::vector<core::Person>& all) {
+            person_choices = PersonChoices(all);
+            return LoadAccounts(*accounts_, *currencies_, all);
+          })
           .and_then([&](const AccountNames& accounts) {
             account_choices = AccountChoices(accounts);
             return categories_->List().and_then(
@@ -396,6 +487,7 @@ void JournalModel::reload() {
   truncated_ = truncated;
   account_choices_ = std::move(account_choices);
   category_choices_ = std::move(category_choices);
+  person_choices_ = std::move(person_choices);
   emit loaded();
 }
 
@@ -419,6 +511,7 @@ std::vector<JournalModel::Row> JournalModel::MakeRows(
         .comment = QString::fromStdString(draft.comment()),
         .refund_note = {},
         .over_refunded = false,
+        .shares_note = SharesNote(draft, accounts),
     };
     if (const auto total = refunded.find(operation.id);
         total != refunded.end()) {
@@ -439,6 +532,9 @@ core::OperationFilter JournalModel::Filter() const {
   core::OperationFilter filter{.order = core::OperationOrder::kNewestFirst};
   if (account_id_ >= 0) {
     filter.account_id = core::AccountId(account_id_);
+  }
+  if (person_id_ >= 0) {
+    filter.person_id = core::PersonId(person_id_);
   }
   if (category_id_ >= 0) {
     filter.category_id = core::CategoryId(category_id_);

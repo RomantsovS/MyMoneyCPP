@@ -23,6 +23,8 @@ set(mymoney_ui_qml_files
   JournalPage
   Main
   OperationForm
+  PeoplePage
+  PersonForm
   StartupError
 )
 list(TRANSFORM mymoney_ui_qml_files REPLACE "(.+)" "qml/\\1.qml"
@@ -53,6 +55,8 @@ qt_add_qml_module(mymoney_ui
     controllers/currency_editor.h
     controllers/operation_editor.cpp
     controllers/operation_editor.h
+    controllers/person_editor.cpp
+    controllers/person_editor.h
     controllers/rate_downloader.cpp
     controllers/rate_downloader.h
     controllers/rate_editor.cpp
@@ -73,6 +77,8 @@ qt_add_qml_module(mymoney_ui
     models/currency_rates_model.h
     models/journal_model.cpp
     models/journal_model.h
+    models/people_model.cpp
+    models/people_model.h
     money_format.cpp
     money_format.h
     network_fetch.cpp

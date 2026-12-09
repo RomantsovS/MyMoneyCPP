@@ -73,7 +73,7 @@ Page {
 
         // The active filters; a tap removes one.
         Flow {
-            visible: JournalModel.accountId >= 0 || JournalModel.categoryId >= 0 || JournalModel.searching
+            visible: JournalModel.accountId >= 0 || JournalModel.personId >= 0 || JournalModel.categoryId >= 0 || JournalModel.searching
             Layout.fillWidth: true
             Layout.leftMargin: 16
             Layout.rightMargin: 16
@@ -83,6 +83,11 @@ Page {
                 visible: JournalModel.accountId >= 0
                 text: JournalModel.accountName + "  ✕"
                 onClicked: JournalModel.accountId = -1
+            }
+            Button {
+                visible: JournalModel.personId >= 0
+                text: JournalModel.personName + "  ✕"
+                onClicked: JournalModel.personId = -1
             }
             Button {
                 visible: JournalModel.categoryId >= 0
@@ -130,6 +135,7 @@ Page {
                 required property string comment
                 required property string refundNote
                 required property bool overRefunded
+                required property string sharesNote
 
                 width: ListView.view.width
 
@@ -151,6 +157,14 @@ Page {
                         visible: text !== ""
                         text: [row.account, row.comment].filter(part => part !== "").join(" · ")
                         opacity: 0.7
+                        elide: Label.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    // A joint expense (ADR-0023): your share and theirs.
+                    Label {
+                        visible: row.sharesNote !== ""
+                        text: row.sharesNote
+                        color: Material.secondaryTextColor
                         elide: Label.ElideRight
                         Layout.fillWidth: true
                     }

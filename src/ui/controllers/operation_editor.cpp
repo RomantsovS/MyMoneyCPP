@@ -1,8 +1,11 @@
 #include "ui/controllers/operation_editor.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -15,6 +18,7 @@
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
+#include <QUtf8StringView>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtGlobal>
@@ -28,13 +32,16 @@
 #include "core/error.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/rate_ratio.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
 #include "core/repositories/operation_repository.h"
+#include "core/repositories/person_repository.h"
 #include "core/services/balance_service.h"
 #include "core/services/conversion_service.h"
+#include "core/services/debt_service.h"
 #include "core/services/operation_service.h"
 #include "core/services/refund_service.h"
 #include "core/strong_id.h"
@@ -108,7 +115,8 @@ OperationEditor::OperationEditor(const Services& services, TodayFunction today,
           services_.operation_service != nullptr &&
           services_.balance_service != nullptr &&
           services_.conversion_service != nullptr &&
-          services_.refund_service != nullptr && today_ != nullptr,
+          services_.refund_service != nullptr && services_.persons != nullptr &&
+          services_.debt_service != nullptr && today_ != nullptr,
       "OperationEditor needs its repositories, services and today");
   date_ = today_();
 }
@@ -144,7 +152,13 @@ void OperationEditor::setType(const QString& type) {
   }
   type_ = *new_type;
   category_.reset();  // a category belongs to one kind
-  if (accounts_chosen_) {
+  if (type_ != core::OperationType::kExpense) {
+    shares_.clear();  // only an expense is shared (ADR-0023)
+  }
+  // A person's account appears only in transfers (ADR-0023).
+  const bool person_pays = type_ != core::OperationType::kTransfer &&
+                           account_.has_value() && account_->account.is_debt();
+  if (accounts_chosen_ && !person_pays) {
     // The user's own choice stays; a transfer still needs a second account.
     if (type_ == core::OperationType::kTransfer) {
       FillToAccount();
@@ -155,6 +169,7 @@ void OperationEditor::setType(const QString& type) {
   UpdateLinkedFields();
   LoadRecentCategories();
   emit changed();
+  emit sharesChanged();
 }
 
 QString OperationEditor::amountText() const {
@@ -224,8 +239,7 @@ qint64 OperationEditor::accountId() const {
 }
 
 QString OperationEditor::accountName() const {
-  return account_.has_value() ? QString::fromStdString(account_->account.name)
-                              : QString();
+  return account_.has_value() ? account_->label : QString();
 }
 
 QString OperationEditor::currencyCode() const {
@@ -239,9 +253,7 @@ qint64 OperationEditor::toAccountId() const {
 }
 
 QString OperationEditor::toAccountName() const {
-  return to_account_.has_value()
-             ? QString::fromStdString(to_account_->account.name)
-             : QString();
+  return to_account_.has_value() ? to_account_->label : QString();
 }
 
 QString OperationEditor::toCurrencyCode() const {
@@ -281,8 +293,69 @@ QString OperationEditor::requiredCurrencyCode() const {
 }
 
 bool OperationEditor::canRefund() const {
+  // A joint expense is not refunded with a link (ADR-0023).
   return isEditing() && type_ == core::OperationType::kExpense &&
-         account_.has_value() && !account_->account.archived;
+         account_.has_value() && !account_->account.archived && shares_.empty();
+}
+
+bool OperationEditor::canShare() const {
+  return type_ == core::OperationType::kExpense;
+}
+
+QVariantList OperationEditor::shares() const {
+  QVariantList list;
+  for (const ShareRow& share : shares_) {
+    list.append(QVariantMap{
+        {
+            QStringLiteral("personId"),
+            QVariant::fromValue(static_cast<qint64>(share.person.id.value())),
+        },
+        {QStringLiteral("name"), QString::fromStdString(share.person.name)},
+        {QStringLiteral("amountText"), share.amount_text},
+    });
+  }
+  return list;
+}
+
+QVariantList OperationEditor::peopleToShare() const {
+  QVariantList list;
+  const core::Result<std::vector<core::Person>> persons =
+      services_.persons->List();
+  if (!persons) {
+    return list;
+  }
+  for (const core::Person& person : *persons) {
+    if (person.archived ||
+        std::ranges::any_of(shares_, [&](const ShareRow& share) {
+          return share.person.id == person.id;
+        })) {
+      continue;
+    }
+    list.append(QVariantMap{
+        {
+            QStringLiteral("personId"),
+            QVariant::fromValue(static_cast<qint64>(person.id.value())),
+        },
+        {QStringLiteral("name"), QString::fromStdString(person.name)},
+    });
+  }
+  return list;
+}
+
+QString OperationEditor::yourShareText() const {
+  const std::optional<std::int64_t> amount = AmountMinorUnits();
+  const std::optional<std::int64_t> shared = SharesMinorUnits();
+  if (shares_.empty() || !account_.has_value() || !amount.has_value() ||
+      !shared.has_value()) {
+    return {};
+  }
+  return FormatMinorUnits(*amount - *shared, account_->minor_digits);
+}
+
+bool OperationEditor::sharesTooLarge() const {
+  const std::optional<std::int64_t> amount = AmountMinorUnits();
+  const std::optional<std::int64_t> shared = SharesMinorUnits();
+  return amount.has_value() && shared.has_value() && *shared > *amount;
 }
 
 QString OperationEditor::dateText() const {
@@ -324,7 +397,10 @@ bool OperationEditor::valid() const {
     return false;
   }
   if (type_ != core::OperationType::kTransfer) {
-    return category_.has_value();
+    // Every share can be read and they fit into the amount (ADR-0023).
+    return category_.has_value() &&
+           (shares_.empty() ||
+            (SharesMinorUnits().has_value() && !sharesTooLarge()));
   }
   return to_account_.has_value() &&
          to_account_->account.id != account_->account.id;
@@ -339,6 +415,7 @@ void OperationEditor::startNew() {
   linked_.reset();
   linked_currencies_.reset();
   category_.reset();
+  shares_.clear();
   date_ = today_();
   comment_.clear();
   error_text_.clear();
@@ -351,6 +428,7 @@ void OperationEditor::startNew() {
   UpdateLinkedFields();
   LoadRecentCategories();
   emit changed();
+  emit sharesChanged();
 }
 
 void OperationEditor::chooseAccount(qint64 account_id) {
@@ -393,6 +471,81 @@ void OperationEditor::chooseCategory(qint64 category_id) {
   }
   category_ = std::move(*category);
   emit changed();
+}
+
+void OperationEditor::choosePerson(qint64 person_id) {
+  if (type_ != core::OperationType::kTransfer || !to_account_.has_value()) {
+    return;
+  }
+  if (std::optional<ChosenAccount> account =
+          PersonAccount(person_id, to_account_->account.currency)) {
+    account_ = std::move(account);
+    accounts_chosen_ = true;
+    UpdateLinkedFields();
+    emit changed();
+  }
+}
+
+void OperationEditor::chooseToPerson(qint64 person_id) {
+  if (type_ != core::OperationType::kTransfer || !account_.has_value()) {
+    return;
+  }
+  if (std::optional<ChosenAccount> account =
+          PersonAccount(person_id, account_->account.currency)) {
+    to_account_ = std::move(account);
+    accounts_chosen_ = true;
+    UpdateLinkedFields();
+    emit changed();
+  }
+}
+
+void OperationEditor::addShare(qint64 person_id) {
+  core::Result<core::Person> person =
+      services_.persons->Get(core::PersonId(person_id));
+  if (!canShare() || !person || person->archived ||
+      std::ranges::any_of(shares_, [&](const ShareRow& share) {
+        return share.person.id == person->id;
+      })) {
+    return;
+  }
+  shares_.push_back({.person = std::move(*person), .amount_text = {}});
+  emit changed();
+  emit sharesChanged();
+}
+
+void OperationEditor::removeShare(int index) {
+  if (index >= 0 && std::cmp_less(index, shares_.size())) {
+    shares_.erase(std::next(shares_.begin(), index));
+    emit changed();
+    emit sharesChanged();
+  }
+}
+
+void OperationEditor::setShareAmount(int index, const QString& text) {
+  if (index >= 0 && std::cmp_less(index, shares_.size())) {
+    ShareRow& share = shares_.at(static_cast<std::size_t>(index));
+    if (share.amount_text != text) {
+      share.amount_text = text;
+      emit changed();
+    }
+  }
+}
+
+void OperationEditor::splitEqually() {
+  const std::optional<std::int64_t> amount = AmountMinorUnits();
+  if (shares_.empty() || !account_.has_value() || !amount.has_value()) {
+    return;
+  }
+  const core::Money each =
+      core::EqualShare(core::Money(*amount, account_->account.currency),
+                       static_cast<int>(shares_.size()));
+  const QString text = QString::fromStdString(
+      core::FormatAmount(each.minor_units(), account_->minor_digits));
+  for (ShareRow& share : shares_) {
+    share.amount_text = text;
+  }
+  emit changed();
+  emit sharesChanged();
 }
 
 // A new date can have another market rate.
@@ -457,6 +610,7 @@ bool OperationEditor::load(qint64 operation_id) {
       first.amount.IsNegative() ? -first.amount : first.amount;
   amount_text_ = QString::fromStdString(
       core::FormatAmount(out.minor_units(), account->minor_digits));
+  const int minor_digits = account->minor_digits;
   account_ = std::move(account);
   if (type_ == core::OperationType::kTransfer) {
     const core::Movement& in = draft.movements().back();
@@ -471,6 +625,7 @@ bool OperationEditor::load(qint64 operation_id) {
             services_.categories->Get(*first.category_id)) {
       category_ = std::move(*category);
     }
+    LoadShares(draft, minor_digits);
   }
   if (const std::optional<core::OperationId> expense_id = draft.refund_of();
       expense_id.has_value()) {
@@ -483,6 +638,7 @@ bool OperationEditor::load(qint64 operation_id) {
   accounts_chosen_ = true;
   LoadRecentCategories();
   emit changed();
+  emit sharesChanged();
   return true;
 }
 
@@ -728,8 +884,98 @@ std::optional<OperationEditor::ChosenAccount> OperationEditor::LoadAccount(
   if (!currency) {
     return std::nullopt;
   }
-  return ChosenAccount{.account = std::move(*account),
-                       .minor_digits = currency->minor_digits()};
+  QString label = QString::fromStdString(account->name);
+  if (account->person_id.has_value()) {
+    const core::Result<core::Person> person =
+        services_.persons->Get(*account->person_id);
+    label = QStringLiteral("%1 · %2").arg(
+        person ? QString::fromStdString(person->name) : QString(),
+        QUtf8StringView(account->currency.code()).toString());
+  }
+  return ChosenAccount{
+      .account = std::move(*account),
+      .minor_digits = currency->minor_digits(),
+      .label = std::move(label),
+  };
+}
+
+std::optional<OperationEditor::ChosenAccount> OperationEditor::PersonAccount(
+    qint64 person_id, core::CurrencyCode currency) const {
+  const core::Result<core::Account> account =
+      services_.debt_service->DebtAccount(core::PersonId(person_id), currency);
+  return account ? LoadAccount(account->id) : std::nullopt;
+}
+
+void OperationEditor::LoadShares(const core::OperationDraft& draft,
+                                 int minor_digits) {
+  shares_.clear();
+  for (const core::Share& share : draft.shares()) {
+    const core::Result<core::Person> person =
+        services_.accounts->Get(share.account_id)
+            .and_then([&](const core::Account& account)
+                          -> core::Result<core::Person> {
+              if (!account.person_id.has_value()) {
+                return core::MakeError(core::ErrorCode::kNotFound,
+                                       "a share is not a person's");
+              }
+              return services_.persons->Get(*account.person_id);
+            });
+    if (person) {
+      shares_.push_back({
+          .person = *person,
+          .amount_text = QString::fromStdString(
+              core::FormatAmount(share.amount.minor_units(), minor_digits)),
+      });
+    }
+  }
+}
+
+std::optional<std::int64_t> OperationEditor::AmountMinorUnits() const {
+  if (!account_.has_value()) {
+    return std::nullopt;
+  }
+  return linked_.has_value()
+             ? linked_->amount_out()
+             : ParsePositiveAmount(amount_text_, account_->minor_digits);
+}
+
+std::optional<std::int64_t> OperationEditor::SharesMinorUnits() const {
+  if (!account_.has_value()) {
+    return std::nullopt;
+  }
+  std::int64_t total = 0;
+  for (const ShareRow& share : shares_) {
+    const std::optional<std::int64_t> amount =
+        ParsePositiveAmount(share.amount_text, account_->minor_digits);
+    if (!amount.has_value()) {
+      return std::nullopt;
+    }
+    total += *amount;
+  }
+  return total;
+}
+
+core::Result<std::vector<core::Share>> OperationEditor::BuildShares(
+    const ChosenAccount& payer) const {
+  std::vector<core::Share> shares;
+  for (const ShareRow& share : shares_) {
+    const std::optional<std::int64_t> amount =
+        ParsePositiveAmount(share.amount_text, payer.minor_digits);
+    if (!amount.has_value()) {
+      return Incomplete("enter a positive amount for every share");
+    }
+    const core::Result<core::Account> account =
+        services_.debt_service->DebtAccount(share.person.id,
+                                            payer.account.currency);
+    if (!account) {
+      return std::unexpected(account.error());
+    }
+    shares.push_back({
+        .account_id = account->id,
+        .amount = core::Money(*amount, payer.account.currency),
+    });
+  }
+  return shares;
 }
 
 std::optional<OperationEditor::ChosenAccount>
@@ -823,9 +1069,12 @@ core::Result<core::OperationDraft> OperationEditor::BuildDraft() const {
     }
     switch (type_) {
       case core::OperationType::kExpense:
-        return core::OperationDraft::Expense(date_, account_->account.id,
-                                             category_->id, amount,
-                                             std::move(comment));
+        return BuildShares(*account_).and_then(
+            [&](std::vector<core::Share> shares) {
+              return core::OperationDraft::Expense(
+                  date_, account_->account.id, category_->id, amount,
+                  std::move(comment), std::move(shares));
+            });
       case core::OperationType::kIncome:
         return core::OperationDraft::Income(date_, account_->account.id,
                                             category_->id, amount,

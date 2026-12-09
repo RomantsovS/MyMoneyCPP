@@ -6,6 +6,8 @@
 
 #include <QSignalSpy>
 #include <QString>
+#include <QStringList>
+#include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -16,6 +18,7 @@
 #include "core/currency_code.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/test_util.h"
 #include "ui/qt_print.h"
 #include "ui/ui_test_base.h"
@@ -88,6 +91,8 @@ class OperationEditorTest : public UiTest {
           .balance_service = services_.balance_service(),
           .conversion_service = services_.conversion_service(),
           .refund_service = services_.refund_service(),
+          .persons = services_.persons(),
+          .debt_service = services_.debt_service(),
       },
       [] { return Date(2026, 10, 25); }};
   QSignalSpy saved_{&editor_, &OperationEditor::saved};
@@ -558,6 +563,129 @@ TEST_F(OperationEditorTest, StartingANewOneLeavesEditMode) {
 
   EXPECT_FALSE(editor_.isEditing());
   EXPECT_TRUE(editor_.amountText().isEmpty());
+}
+
+// --- People and joint expenses (ADR-0023)
+
+class JointExpenseEditorTest : public OperationEditorTest {
+ protected:
+  JointExpenseEditorTest() { editor_.startNew(); }
+
+  // The shares' amounts as the form shows them.
+  [[nodiscard]] QStringList ShareTexts() const {
+    QStringList texts;
+    for (const QVariant& share : editor_.shares()) {
+      texts.append(share.toMap().value(u"amountText"_s).toString());
+    }
+    return texts;
+  }
+
+  core::Account card_ = AddCreditAccount("Card", kEur);
+  core::Category dinner_ = AddCategory("Dinner", CategoryKind::kExpense);
+  core::Person anna_ = AddPerson("Anna");
+  core::Person boris_ = AddPerson("Boris");
+};
+
+// "Split equally": the others get the amount divided by everyone, rounded
+// down; the rest is your share.
+TEST_F(JointExpenseEditorTest, SplitsEquallyAndSavesTheShares) {
+  editor_.setAmountText(u"100"_s);
+  editor_.chooseCategory(dinner_.id.value());
+  EXPECT_TRUE(editor_.canShare());
+  EXPECT_EQ(editor_.peopleToShare().size(), 2);
+
+  editor_.addShare(anna_.id.value());
+  editor_.addShare(boris_.id.value());
+  EXPECT_TRUE(editor_.peopleToShare().isEmpty());
+  EXPECT_FALSE(editor_.valid());  // the shares have no amounts yet
+  editor_.splitEqually();
+
+  EXPECT_EQ(ShareTexts(), QStringList({u"33.33"_s, u"33.33"_s}));
+  EXPECT_EQ(editor_.yourShareText(), u"33.34"_s);
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+
+  EXPECT_EQ(Balance(card_), -10000);
+  EXPECT_EQ(Balance(DebtAccount(anna_, kEur)), 3333);
+  EXPECT_EQ(Balance(DebtAccount(boris_, kEur)), 3333);
+  const core::Operation stored =
+      services_.operations()->Latest(core::OperationType::kExpense).value();
+  EXPECT_TRUE(stored.draft.has_shares());
+}
+
+TEST_F(JointExpenseEditorTest, SharesCannotBeMoreThanTheAmount) {
+  editor_.setAmountText(u"10"_s);
+  editor_.chooseCategory(dinner_.id.value());
+  editor_.addShare(anna_.id.value());
+  editor_.setShareAmount(0, u"10.01"_s);
+
+  EXPECT_TRUE(editor_.sharesTooLarge());
+  EXPECT_FALSE(editor_.valid());
+
+  editor_.setShareAmount(0, u"10"_s);  // all of it: your share is 0
+  EXPECT_FALSE(editor_.sharesTooLarge());
+  EXPECT_EQ(editor_.yourShareText(), u"0.00"_s);
+  EXPECT_TRUE(editor_.valid());
+
+  editor_.removeShare(0);
+  EXPECT_TRUE(editor_.shares().isEmpty());
+  EXPECT_EQ(editor_.yourShareText(), QString());
+}
+
+TEST_F(JointExpenseEditorTest, OnlyAnExpenseIsShared) {
+  editor_.addShare(anna_.id.value());
+  editor_.setType(u"income"_s);
+
+  EXPECT_FALSE(editor_.canShare());
+  EXPECT_TRUE(editor_.shares().isEmpty());
+  editor_.addShare(anna_.id.value());
+  EXPECT_TRUE(editor_.shares().isEmpty());
+}
+
+TEST_F(JointExpenseEditorTest, EditingKeepsTheSharesAndOffersNoRefund) {
+  const core::Account anna_eur = DebtAccount(anna_, kEur);
+  const core::Operation posted =
+      services_.operation_service()
+          ->Post(core::OperationDraft::Expense(
+                     Date(2026, 10, 20), card_.id, dinner_.id, Eur(9000), "",
+                     {{.account_id = anna_eur.id, .amount = Eur(3000)}})
+                     .value())
+          .value();
+
+  ASSERT_TRUE(editor_.load(posted.id.value()));
+
+  EXPECT_EQ(editor_.amountText(), u"90.00"_s);
+  EXPECT_EQ(ShareTexts(), QStringList({u"30.00"_s}));
+  EXPECT_EQ(editor_.yourShareText(), u"60.00"_s);
+  EXPECT_FALSE(editor_.canRefund());
+
+  editor_.setComment(u"pizza"_s);
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  const core::Operation stored = services_.operations()->Get(posted.id).value();
+  ASSERT_EQ(stored.draft.shares().size(), 1U);
+  EXPECT_EQ(stored.draft.shares().front().amount, Eur(3000));
+  EXPECT_EQ(stored.draft.comment(), "pizza");
+}
+
+// Lending: a transfer to a person, in the currency of the account it comes
+// from; their account is created on the way.
+TEST_F(JointExpenseEditorTest, LendsToAPerson) {
+  editor_.setType(u"transfer"_s);
+  editor_.chooseAccount(card_.id.value());
+  editor_.chooseToPerson(anna_.id.value());
+  editor_.setAmountText(u"50"_s);
+
+  EXPECT_EQ(editor_.toAccountName(), u"Anna · EUR"_s);
+  ASSERT_TRUE(editor_.save()) << editor_.errorText().toStdString();
+  EXPECT_EQ(Balance(DebtAccount(anna_, kEur)), 5000);
+
+  // Paid back in dollars: a USD account for Anna, into a USD account.
+  const core::Account dollars = AddCreditAccount("Dollars", kUsd);
+  editor_.startNew();
+  editor_.setType(u"transfer"_s);
+  editor_.chooseToAccount(dollars.id.value());
+  editor_.choosePerson(anna_.id.value());
+  EXPECT_EQ(editor_.accountName(), u"Anna · USD"_s);
+  EXPECT_FALSE(editor_.needsAmountIn());
 }
 
 // --- Refunds (ADR-0022)

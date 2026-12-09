@@ -11,6 +11,7 @@
 #include "core/category.h"
 #include "core/money.h"
 #include "core/operation.h"
+#include "core/person.h"
 #include "core/test_util.h"
 #include "ui/models/journal_model.h"
 #include "ui/qt_print.h"
@@ -60,9 +61,10 @@ class JournalModelTest : public WithEuro {
   core::Category salary_ = AddCategory("Salary", CategoryKind::kIncome);
 
   // "Today" is Sunday, 25 October 2026.
-  JournalModel model_{services_.accounts(), services_.categories(),
-                      services_.currencies(), services_.operations(),
-                      [] { return Date(2026, 10, 25); }};
+  JournalModel model_{
+      services_.accounts(),   services_.categories(),
+      services_.currencies(), services_.operations(),
+      services_.persons(),    [] { return Date(2026, 10, 25); }};
   QAbstractItemModelTester tester_{
       &model_, QAbstractItemModelTester::FailureReportingMode::Fatal};
 };
@@ -214,6 +216,46 @@ TEST_F(JournalModelTest, ShowsRefundsAndHowMuchOfAnExpenseCameBack) {
             u"Refunded 110.00 of 100.00"_s);
   EXPECT_TRUE(
       model_.data(model_.index(3), JournalModel::kOverRefundedRole).toBool());
+}
+
+// ADR-0023: people's accounts are named "Anna · EUR"; a joint expense shows
+// the shares; the journal filters by person.
+TEST_F(JournalModelTest, ShowsPeopleAndJointExpenses) {
+  const core::Person anna = AddPerson("Anna");
+  const core::Person boris = AddPerson("Boris");
+  const core::Account anna_eur = DebtAccount(anna, kEur);
+  const core::Account boris_eur = DebtAccount(boris, kEur);
+  Post(OperationDraft::Expense(
+           Date(2026, 10, 3), card_.id, cafe_.id, Eur(9000), "",
+           {
+               {.account_id = anna_eur.id, .amount = Eur(3000)},
+               {.account_id = boris_eur.id, .amount = Eur(3000)},
+           })
+           .value());
+  Post(OperationDraft::Transfer(Date(2026, 10, 4), anna_eur.id, Eur(3000),
+                                cash_.id, Eur(3000), "")
+           .value());
+  Expense(Date(2026, 10, 5), taxi_, 2000);
+
+  model_.reload();
+
+  ASSERT_EQ(model_.rowCount({}), 3);
+  EXPECT_EQ(Data(1, JournalModel::kTitleRole), u"Anna · EUR → Cash"_s);
+  EXPECT_EQ(Data(2, JournalModel::kAccountRole), u"Card"_s);
+  EXPECT_EQ(Data(2, JournalModel::kAmountTextRole), u"-90.00 EUR"_s);
+  EXPECT_EQ(Data(2, JournalModel::kSharesNoteRole),
+            u"your share 30.00 · Anna 30.00, Boris 30.00"_s);
+  EXPECT_EQ(Data(0, JournalModel::kSharesNoteRole), QString());
+  // People are a filter of their own, not accounts.
+  EXPECT_EQ(model_.accountChoices().size(), 3);  // any, Card, Cash
+  ASSERT_EQ(model_.personChoices().size(), 3);   // anyone, Anna, Boris
+
+  model_.setPersonId(anna.id.value());
+
+  EXPECT_EQ(model_.personName(), u"Anna"_s);
+  ASSERT_EQ(model_.rowCount({}), 2);
+  EXPECT_EQ(Data(0, JournalModel::kTitleRole), u"Anna · EUR → Cash"_s);
+  EXPECT_EQ(Data(1, JournalModel::kTitleRole), u"Cafe"_s);
 }
 
 }  // namespace
