@@ -12,6 +12,7 @@
 #include "core/account.h"
 #include "core/category.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/repositories/operation_repository.h"
@@ -246,6 +247,8 @@ class MockOperationRepository : public OperationRepository {
   MOCK_METHOD(Result<Operation>, Latest, (OperationType type), (override));
   MOCK_METHOD(Result<std::vector<CategoryId>>, RecentCategories,
               (OperationType type, int limit), (override));
+  MOCK_METHOD(Result<std::vector<LabelId>>, RecentLabels, (int limit),
+              (override));
   MOCK_METHOD(Result<std::int64_t>, SumMovements,
               (AccountId account_id,
                std::optional<std::chrono::year_month_day> up_to),
@@ -481,7 +484,7 @@ TEST_F(RefundTest, ARefundOnAnArchivedAccountFreezesTheCategory) {
 TEST_F(OperationServiceTest, NeverStoresAnOperationThatBreaksARule) {
   MockOperationRepository mock_operations;
   OperationService service(&accounts_, &categories_, &mock_operations,
-                           &persons_);
+                           &persons_, &labels_);
   const OperationDraft draft =
       OperationDraft::Expense(Date(2026, 10, 18), cash_.id, salary_.id,
                               Eur(100), "")
@@ -490,6 +493,73 @@ TEST_F(OperationServiceTest, NeverStoresAnOperationThatBreaksARule) {
   EXPECT_CALL(mock_operations, Add).Times(0);
 
   EXPECT_FALSE(service.Post(draft).has_value());
+}
+
+// --- Labels (ADR-0024)
+
+TEST_F(OperationServiceTest, PostsAnOperationWithLabels) {
+  const Label rome = label_service_.Create("Rome").value();
+  OperationDraft draft = OperationDraft::Expense(Date(2026, 8, 3), cash_.id,
+                                                 food_.id, Eur(1250), "")
+                             .value();
+  draft.SetLabels({rome.id});
+
+  const Result<Operation> operation = operation_service_.Post(draft);
+
+  ASSERT_TRUE(operation.has_value()) << operation.error().message;
+  EXPECT_EQ(operations_.Get(operation->id)->draft.labels(),
+            std::vector<LabelId>{rome.id});
+}
+
+TEST_F(OperationServiceTest, RejectsAnUnknownOrArchivedLabel) {
+  const Label rome = label_service_.Create("Rome").value();
+  ASSERT_TRUE(label_service_.Archive(rome.id));
+  OperationDraft unknown = OperationDraft::Expense(Date(2026, 8, 3), cash_.id,
+                                                   food_.id, Eur(1250), "")
+                               .value();
+  unknown.SetLabels({LabelId(999)});
+  OperationDraft archived = unknown;
+  archived.SetLabels({rome.id});
+
+  const Result<Operation> posted_unknown = operation_service_.Post(unknown);
+  const Result<Operation> posted_archived = operation_service_.Post(archived);
+
+  ASSERT_FALSE(posted_unknown.has_value());
+  EXPECT_EQ(posted_unknown.error().code, ErrorCode::kNotFound);
+  ASSERT_FALSE(posted_archived.has_value());
+  EXPECT_EQ(posted_archived.error().code, ErrorCode::kRuleViolation);
+  EXPECT_EQ(posted_archived.error().message,
+            "label 'Rome' is archived; restore it to use it again");
+  EXPECT_EQ(operations_.size(), 0U);
+}
+
+TEST_F(OperationServiceTest, AnOperationKeepsALabelArchivedLater) {
+  const Label rome = label_service_.Create("Rome").value();
+  const Label paris = label_service_.Create("Paris").value();
+  OperationDraft draft = OperationDraft::Expense(Date(2026, 8, 3), cash_.id,
+                                                 food_.id, Eur(1250), "")
+                             .value();
+  draft.SetLabels({rome.id});
+  const Operation stored = operation_service_.Post(draft).value();
+  ASSERT_TRUE(label_service_.Archive(rome.id));
+  ASSERT_TRUE(label_service_.Archive(paris.id));
+
+  // An old operation can still be edited with its archived label...
+  OperationDraft edited = OperationDraft::Expense(Date(2026, 8, 3), cash_.id,
+                                                  food_.id, Eur(1300), "fixed")
+                              .value();
+  edited.SetLabels({rome.id});
+  const Result<Operation> updated =
+      operation_service_.Update(stored.id, edited);
+  ASSERT_TRUE(updated.has_value()) << updated.error().message;
+  EXPECT_EQ(operations_.Get(stored.id)->draft, edited);
+
+  // ...but it does not get another archived one.
+  edited.SetLabels({rome.id, paris.id});
+  const Result<Operation> with_paris =
+      operation_service_.Update(stored.id, edited);
+  ASSERT_FALSE(with_paris.has_value());
+  EXPECT_EQ(with_paris.error().code, ErrorCode::kRuleViolation);
 }
 
 }  // namespace

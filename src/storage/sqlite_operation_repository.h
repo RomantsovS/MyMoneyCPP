@@ -38,6 +38,7 @@ class SqliteOperationRepository final : public core::OperationRepository {
 
   core::Result<std::vector<core::CategoryId>> RecentCategories(
       core::OperationType type, int limit) override;
+  core::Result<std::vector<core::LabelId>> RecentLabels(int limit) override;
 
   core::Result<std::int64_t> SumMovements(
       core::AccountId account_id,

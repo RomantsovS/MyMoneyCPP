@@ -564,6 +564,10 @@ class InMemoryOperationRepository final : public OperationRepository {
           })) {
         continue;
       }
+      if (filter.label_id &&
+          !std::ranges::contains(draft.labels(), *filter.label_id)) {
+        continue;
+      }
       result.push_back(operation);
     }
     // Stored in id order; a stable sort by date keeps that order per day.
@@ -606,6 +610,25 @@ class InMemoryOperationRepository final : public OperationRepository {
         if (movement.category_id.has_value() &&
             std::ranges::find(result, *movement.category_id) == result.end()) {
           result.push_back(*movement.category_id);
+        }
+      }
+    }
+    return result;
+  }
+
+  Result<std::vector<LabelId>> RecentLabels(int limit) override {
+    Check(limit >= 0, "RecentLabels needs a limit >= 0");
+    std::vector<LabelId> result;
+    // Newest first; an operation's labels are sorted by id.
+    for (const Operation& operation : operations_ | std::views::reverse) {
+      for (const LabelId id : operation.draft.labels()) {
+        if (std::cmp_greater_equal(result.size(), limit)) {
+          return result;
+        }
+        const Result<Label> label = labels_->Get(id);
+        if (label.has_value() && !label->archived &&
+            !std::ranges::contains(result, id)) {
+          result.push_back(id);
         }
       }
     }

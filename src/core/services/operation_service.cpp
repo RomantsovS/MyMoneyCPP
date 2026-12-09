@@ -4,6 +4,7 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,10 +14,12 @@
 #include "core/check.h"
 #include "core/date_text.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/operation.h"
 #include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
+#include "core/repositories/label_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
@@ -36,23 +39,28 @@ CategoryKind RequiredCategoryKind(OperationType type) {
 OperationService::OperationService(AccountRepository* accounts,
                                    CategoryRepository* categories,
                                    OperationRepository* operations,
-                                   PersonRepository* persons)
+                                   PersonRepository* persons,
+                                   LabelRepository* labels)
     : accounts_(accounts),
       categories_(categories),
       operations_(operations),
-      persons_(persons) {
+      persons_(persons),
+      labels_(labels) {
   Check(accounts_ != nullptr, "OperationService needs an AccountRepository");
   Check(categories_ != nullptr, "OperationService needs a CategoryRepository");
   Check(operations_ != nullptr,
         "OperationService needs an OperationRepository");
   Check(persons_ != nullptr, "OperationService needs a PersonRepository");
+  Check(labels_ != nullptr, "OperationService needs a LabelRepository");
 }
 
 Result<Operation> OperationService::Post(const OperationDraft& draft) {
   if (Status status = CheckMovements(draft); !status) {
     return std::unexpected(std::move(status).error());
   }
-  if (Status status = CheckRefundLink(draft); !status) {
+  if (Status status = CheckRefundLink(draft).and_then(
+          [&] { return CheckLabels(draft, {}); });
+      !status) {
     return std::unexpected(std::move(status).error());
   }
   return operations_->Add(draft);
@@ -70,8 +78,11 @@ Result<Operation> OperationService::Update(OperationId id,
   if (Status status = CheckMovements(draft); !status) {
     return std::unexpected(std::move(status).error());
   }
-  if (Status status = CheckRefundLink(draft).and_then(
-          [&] { return CheckRefundedExpense(id, draft); });
+  if (Status status =
+          CheckRefundLink(draft)
+              .and_then([&] { return CheckRefundedExpense(id, draft); })
+              .and_then(
+                  [&] { return CheckLabels(draft, stored->draft.labels()); });
       !status) {
     return std::unexpected(std::move(status).error());
   }
@@ -191,6 +202,23 @@ Status OperationService::CheckNoRefunds(OperationId id) {
   if (!refunds->empty()) {
     return MakeError(ErrorCode::kRuleViolation,
                      "this expense has refunds; delete them first");
+  }
+  return {};
+}
+
+Status OperationService::CheckLabels(const OperationDraft& draft,
+                                     const std::vector<LabelId>& kept) {
+  for (const LabelId id : draft.labels()) {
+    const Result<Label> label = labels_->Get(id);
+    if (!label) {
+      return std::unexpected(label.error());
+    }
+    if (label->archived && !std::ranges::contains(kept, id)) {
+      return MakeError(
+          ErrorCode::kRuleViolation,
+          std::format("label '{}' is archived; restore it to use it again",
+                      label->name));
+    }
   }
   return {};
 }

@@ -36,6 +36,8 @@ struct OperationFilter {
   std::optional<std::string> comment_contains = std::nullopt;
   // The refunds of this expense (ADR-0022).
   std::optional<OperationId> refund_of = std::nullopt;
+  // That have this label (ADR-0024).
+  std::optional<LabelId> label_id = std::nullopt;
   OperationOrder order = OperationOrder::kOldestFirst;
   std::optional<int> limit = std::nullopt;  // at most this many, in `order`
 };
@@ -97,6 +99,12 @@ class OperationRepository {
   // transfers, which have no category. Precondition: limit >= 0.
   [[nodiscard]] virtual Result<std::vector<CategoryId>> RecentCategories(
       OperationType type, int limit) = 0;
+
+  // The labels of the most recently entered operations, newest first (for
+  // one operation in id order), each once, at most `limit`; archived labels
+  // are left out (ADR-0024). Precondition: limit >= 0.
+  [[nodiscard]] virtual Result<std::vector<LabelId>> RecentLabels(
+      int limit) = 0;
 
   // The sum of all movement amounts of an account, in minor units of the
   // account's currency, for operations dated on or before `up_to` (all

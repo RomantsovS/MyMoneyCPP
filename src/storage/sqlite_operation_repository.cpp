@@ -408,22 +408,25 @@ core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
   const core::Result<std::vector<core::OperationId>> ids =
       internal::QueryAll<core::OperationId>(
           *db_,
-          std::format("SELECT o.id FROM operation o "
-                      "WHERE (?1 IS NULL OR o.date >= ?1) "
-                      "AND (?2 IS NULL OR o.date <= ?2) "
-                      "AND (?3 IS NULL OR EXISTS (SELECT 1 FROM movement m "
-                      "WHERE m.operation_id = o.id AND m.account_id = ?3)) "
-                      "AND (?4 IS NULL OR EXISTS (SELECT 1 FROM movement m "
-                      "JOIN category c ON c.id = m.category_id "
-                      "WHERE m.operation_id = o.id "
-                      "AND (c.id = ?4 OR c.parent_id = ?4))) "
-                      "AND (?5 IS NULL OR o.comment LIKE ?5 ESCAPE '\\') "
-                      "AND (?7 IS NULL OR o.refund_of = ?7) "
-                      "AND (?8 IS NULL OR EXISTS (SELECT 1 FROM movement m "
-                      "JOIN account a ON a.id = m.account_id "
-                      "WHERE m.operation_id = o.id AND a.person_id = ?8)) "
-                      "ORDER BY o.date {0}, o.id {0} LIMIT ?6",
-                      direction),
+          std::format(
+              "SELECT o.id FROM operation o "
+              "WHERE (?1 IS NULL OR o.date >= ?1) "
+              "AND (?2 IS NULL OR o.date <= ?2) "
+              "AND (?3 IS NULL OR EXISTS (SELECT 1 FROM movement m "
+              "WHERE m.operation_id = o.id AND m.account_id = ?3)) "
+              "AND (?4 IS NULL OR EXISTS (SELECT 1 FROM movement m "
+              "JOIN category c ON c.id = m.category_id "
+              "WHERE m.operation_id = o.id "
+              "AND (c.id = ?4 OR c.parent_id = ?4))) "
+              "AND (?5 IS NULL OR o.comment LIKE ?5 ESCAPE '\\') "
+              "AND (?7 IS NULL OR o.refund_of = ?7) "
+              "AND (?8 IS NULL OR EXISTS (SELECT 1 FROM movement m "
+              "JOIN account a ON a.id = m.account_id "
+              "WHERE m.operation_id = o.id AND a.person_id = ?8)) "
+              "AND (?9 IS NULL OR EXISTS (SELECT 1 FROM operation_label "
+              "l WHERE l.operation_id = o.id AND l.label_id = ?9)) "
+              "ORDER BY o.date {0}, o.id {0} LIMIT ?6",
+              direction),
           [](const sqlite::Statement& row) -> core::Result<core::OperationId> {
             return core::OperationId(row.Column<std::int64_t>(0));
           },
@@ -438,7 +441,9 @@ core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
           filter.refund_of.transform(
               [](core::OperationId id) { return id.value(); }),
           filter.person_id.transform(
-              [](core::PersonId id) { return id.value(); }));
+              [](core::PersonId id) { return id.value(); }),
+          filter.label_id.transform(
+              [](core::LabelId id) { return id.value(); }));
   if (!ids) {
     return std::unexpected(ids.error());
   }
@@ -491,6 +496,23 @@ SqliteOperationRepository::RecentCategories(core::OperationType type,
         return core::CategoryId(row.Column<std::int64_t>(0));
       },
       OperationTypeToText(type), limit);
+}
+
+core::Result<std::vector<core::LabelId>>
+SqliteOperationRepository::RecentLabels(int limit) {
+  core::Check(limit >= 0, "RecentLabels needs a limit >= 0");
+  // Each label once, ordered by its newest operation; for one operation by
+  // label id.
+  return internal::QueryAll<core::LabelId>(
+      *db_,
+      "SELECT ol.label_id FROM operation_label ol "
+      "JOIN label l ON l.id = ol.label_id WHERE l.archived = 0 "
+      "GROUP BY ol.label_id "
+      "ORDER BY MAX(ol.operation_id) DESC, ol.label_id LIMIT ?1",
+      [](const sqlite::Statement& row) -> core::Result<core::LabelId> {
+        return core::LabelId(row.Column<std::int64_t>(0));
+      },
+      limit);
 }
 
 core::Result<std::int64_t> SqliteOperationRepository::SumMovements(

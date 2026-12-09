@@ -4,12 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "core/account.h"
 #include "core/error.h"
 #include "core/operation.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
+#include "core/repositories/label_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
@@ -22,7 +24,8 @@ class OperationService {
  public:
   // The repositories are not owned and must outlive the service.
   OperationService(AccountRepository* accounts, CategoryRepository* categories,
-                   OperationRepository* operations, PersonRepository* persons);
+                   OperationRepository* operations, PersonRepository* persons,
+                   LabelRepository* labels);
 
   // For every movement: the account exists, is not archived and has the
   // movement's currency; the category exists, is not a group (ADR-0015) and
@@ -32,7 +35,8 @@ class OperationService {
   // after it. People's debt accounts (ADR-0023) appear only in transfers and
   // as the shares of an expense; the payer of an expense, an income and a
   // refund are your own accounts. A joint expense cannot be refunded with a
-  // link. Nothing is stored if any check fails.
+  // link. Every label exists and is not archived (ADR-0024). Nothing is
+  // stored if any check fails.
   [[nodiscard]] Result<Operation> Post(const OperationDraft& draft);
 
   // Makes operation `id` the given draft (ADR-0019). The new draft follows
@@ -40,7 +44,8 @@ class OperationService {
   // stored must be active - an archived account freezes its history. An
   // expense that has refunds stays an expense in their currency, dated on or
   // before the earliest of them; its refunds follow its category, unless one
-  // is on an archived account (ADR-0022); it cannot get shares.
+  // is on an archived account (ADR-0022); it cannot get shares. A label the
+  // stored operation has may stay on it when archived (ADR-0024).
   [[nodiscard]] Result<Operation> Update(OperationId id,
                                          const OperationDraft& draft);
 
@@ -66,11 +71,16 @@ class OperationService {
                                             const OperationDraft& draft);
   // kRuleViolation if operation `id` has refunds.
   [[nodiscard]] Status CheckNoRefunds(OperationId id);
+  // Every label of `draft` exists; one that is not in `kept` (the stored
+  // operation's labels) is not archived.
+  [[nodiscard]] Status CheckLabels(const OperationDraft& draft,
+                                   const std::vector<LabelId>& kept);
 
   AccountRepository* accounts_;
   CategoryRepository* categories_;
   OperationRepository* operations_;
   PersonRepository* persons_;
+  LabelRepository* labels_;
 };
 
 }  // namespace mymoney::core

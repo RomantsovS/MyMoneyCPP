@@ -1460,5 +1460,63 @@ TYPED_TEST(RepositoryContractTest,
   EXPECT_EQ(moved.labels(), std::vector<LabelId>{rome.id});
 }
 
+TYPED_TEST(RepositoryContractTest, FiltersOperationsByLabel) {
+  const Account card = this->AddAccount("Card EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Label rome = this->AddLabel("Rome");
+  const Label trip = this->AddLabel("Trip");
+  auto& operations = this->repos_.operations;
+  const auto add = [&](int day, const std::vector<LabelId>& labels) {
+    OperationDraft draft = OperationDraft::Expense(Date(2026, 8, day), card.id,
+                                                   food.id, Eur(100), "")
+                               .value();
+    draft.SetLabels(labels);
+    return operations.Add(draft).value();
+  };
+  const Operation first = add(1, {rome.id, trip.id});
+  add(2, {trip.id});
+  const Operation third = add(3, {rome.id});
+  add(4, {});
+
+  EXPECT_EQ(operations.List({.label_id = rome.id}),
+            (std::vector<Operation>{first, third}));
+  // Combined with the other filters.
+  EXPECT_EQ(operations.List({.from = Date(2026, 8, 2), .label_id = rome.id}),
+            std::vector<Operation>{third});
+  EXPECT_EQ(operations.List({.label_id = LabelId(999)}),
+            std::vector<Operation>{});
+}
+
+TYPED_TEST(RepositoryContractTest, RecentLabelsNewestFirstEachOnce) {
+  const Account card = this->AddAccount("Card EUR");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Label rome = this->AddLabel("Rome");
+  const Label trip = this->AddLabel("Trip");
+  const Label paris = this->AddLabel("Paris");
+  const Label old = this->AddLabel("Old");
+  auto& operations = this->repos_.operations;
+  const auto add = [&](const std::vector<LabelId>& labels) {
+    OperationDraft draft = OperationDraft::Expense(Date(2026, 8, 1), card.id,
+                                                   food.id, Eur(100), "")
+                               .value();
+    draft.SetLabels(labels);
+    ASSERT_TRUE(operations.Add(draft).has_value());
+  };
+  add({old.id});
+  add({paris.id});
+  add({rome.id, trip.id});
+  add({});
+  add({paris.id});
+  ASSERT_TRUE(this->repos_.labels.SetArchived(old.id, true));
+
+  // By the newest operation that has them; Rome and Trip share one, so by
+  // id. The archived label is left out.
+  EXPECT_EQ(operations.RecentLabels(10),
+            (std::vector<LabelId>{paris.id, rome.id, trip.id}));
+  EXPECT_EQ(operations.RecentLabels(2),
+            (std::vector<LabelId>{paris.id, rome.id}));
+  EXPECT_EQ(operations.RecentLabels(0), std::vector<LabelId>{});
+}
+
 }  // namespace
 }  // namespace mymoney::core::test
