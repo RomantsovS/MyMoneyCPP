@@ -108,18 +108,9 @@ core::Result<Labeled> WithLabels(const Context& context,
   if (!given) {
     return std::unexpected(given.error());
   }
-  std::vector<core::LabelId> ids;
-  // A new operation gets no archived label (ADR-0024): a refund does not
-  // inherit one.
-  for (const core::LabelId id : inherited) {
-    const core::Result<core::Label> label = context.labels->Get(id);
-    if (!label) {
-      return std::unexpected(label.error());
-    }
-    if (!label->archived) {
-      ids.push_back(id);
-    }
-  }
+  // A refund keeps its expense's labels, archived ones too (ADR-0024
+  // amendment).
+  std::vector<core::LabelId> ids = inherited;
   for (const core::Label& label : *given) {
     ids.push_back(label.id);
   }

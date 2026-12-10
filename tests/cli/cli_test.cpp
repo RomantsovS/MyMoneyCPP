@@ -852,7 +852,7 @@ TEST_F(CliLabelsTest, OperationsOfATripAreFoundByTheirLabel) {
             "No operations.\n");
 }
 
-TEST_F(CliLabelsTest, ARefundDoesNotInheritAnArchivedLabel) {
+TEST_F(CliLabelsTest, ARefundKeepsTheArchivedLabelsOfItsExpense) {
   Ok({"label", "add", "Rome"});
   Ok({"label", "add", "Trip"});
   Ok({
@@ -869,7 +869,12 @@ TEST_F(CliLabelsTest, ARefundDoesNotInheritAnArchivedLabel) {
 
   EXPECT_EQ(Ok({"refund", "--of", "1", "5"}),
             "Added refund #2 of expense #1: 5.00 EUR to 'Card EUR' "
-            "(Restaurants) on 2026-10-18 [Rome].\n");
+            "(Restaurants) on 2026-10-18 [Rome, Trip].\n");
+  // Another archived label is still refused.
+  Ok({"label", "add", "Old"});
+  Ok({"label", "archive", "Old"});
+  EXPECT_EQ(Error({"refund", "--of", "1", "5", "--label", "Old"}),
+            "error: label 'Old' is archived; restore it to use it again\n");
 }
 
 TEST_F(CliLabelsTest, LabelErrorsSayWhy) {

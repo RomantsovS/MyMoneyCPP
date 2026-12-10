@@ -207,7 +207,19 @@ Status OperationService::CheckNoRefunds(OperationId id) {
 }
 
 Status OperationService::CheckLabels(const OperationDraft& draft,
-                                     const std::vector<LabelId>& kept) {
+                                     std::vector<LabelId> stored) {
+  std::vector<LabelId> kept = std::move(stored);
+  // A refund belongs to its expense's occasion even after that label was
+  // archived.
+  if (const std::optional<OperationId> expense = draft.refund_of();
+      expense.has_value()) {
+    const Result<Operation> original = operations_->Get(*expense);
+    if (!original) {
+      return std::unexpected(original.error());
+    }
+    kept.insert(kept.end(), original->draft.labels().begin(),
+                original->draft.labels().end());
+  }
   for (const LabelId id : draft.labels()) {
     const Result<Label> label = labels_->Get(id);
     if (!label) {

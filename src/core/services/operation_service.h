@@ -35,8 +35,9 @@ class OperationService {
   // after it. People's debt accounts (ADR-0023) appear only in transfers and
   // as the shares of an expense; the payer of an expense, an income and a
   // refund are your own accounts. A joint expense cannot be refunded with a
-  // link. Every label exists and is not archived (ADR-0024). Nothing is
-  // stored if any check fails.
+  // link. Every label exists and is not archived (ADR-0024), except that a
+  // linked refund may have its expense's labels. Nothing is stored if any
+  // check fails.
   [[nodiscard]] Result<Operation> Post(const OperationDraft& draft);
 
   // Makes operation `id` the given draft (ADR-0019). The new draft follows
@@ -71,10 +72,11 @@ class OperationService {
                                             const OperationDraft& draft);
   // kRuleViolation if operation `id` has refunds.
   [[nodiscard]] Status CheckNoRefunds(OperationId id);
-  // Every label of `draft` exists; one that is not in `kept` (the stored
-  // operation's labels) is not archived.
+  // Every label of `draft` exists; one that is archived must be one of
+  // `stored` (the stored operation's labels) or, for a linked refund, of its
+  // expense's labels (ADR-0024 amendment).
   [[nodiscard]] Status CheckLabels(const OperationDraft& draft,
-                                   const std::vector<LabelId>& kept);
+                                   std::vector<LabelId> stored);
 
   AccountRepository* accounts_;
   CategoryRepository* categories_;

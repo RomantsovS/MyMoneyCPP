@@ -562,5 +562,36 @@ TEST_F(OperationServiceTest, AnOperationKeepsALabelArchivedLater) {
   EXPECT_EQ(with_paris.error().code, ErrorCode::kRuleViolation);
 }
 
+TEST_F(OperationServiceTest, ALinkedRefundKeepsItsExpensesArchivedLabels) {
+  const Label rome = label_service_.Create("Rome").value();
+  const Label old = label_service_.Create("Old").value();
+  OperationDraft ticket = OperationDraft::Expense(Date(2026, 8, 1), cash_.id,
+                                                  food_.id, Eur(9000), "ticket")
+                              .value();
+  ticket.SetLabels({rome.id});
+  const Operation expense = operation_service_.Post(ticket).value();
+  ASSERT_TRUE(label_service_.Archive(rome.id));
+  ASSERT_TRUE(label_service_.Archive(old.id));
+  OperationDraft refund =
+      OperationDraft::Refund(Date(2026, 9, 1), cash_.id, food_.id, Eur(9000),
+                             "", expense.id)
+          .value();
+  refund.SetLabels({rome.id});
+  OperationDraft unlinked =
+      OperationDraft::Refund(Date(2026, 9, 1), cash_.id, food_.id, Eur(100), "",
+                             std::nullopt)
+          .value();
+  unlinked.SetLabels({rome.id});
+
+  const Result<Operation> linked = operation_service_.Post(refund);
+  ASSERT_TRUE(linked.has_value()) << linked.error().message;
+  // Not without the link, and not another archived label.
+  EXPECT_EQ(operation_service_.Post(unlinked).error().code,
+            ErrorCode::kRuleViolation);
+  refund.SetLabels({rome.id, old.id});
+  EXPECT_EQ(operation_service_.Update(linked->id, refund).error().code,
+            ErrorCode::kRuleViolation);
+}
+
 }  // namespace
 }  // namespace mymoney::core::test
