@@ -9,6 +9,7 @@ add_executable(mymoney_ui_tests
   category_screens_test.cpp
   editors_test.cpp
   journal_test.cpp
+  labels_ui_test.cpp
   money_format_test.cpp
   operation_editor_test.cpp
   people_test.cpp

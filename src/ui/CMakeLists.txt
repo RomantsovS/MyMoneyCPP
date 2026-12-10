@@ -21,6 +21,8 @@ set(mymoney_ui_qml_files
   DateDialog
   JournalFilter
   JournalPage
+  LabelForm
+  LabelsPage
   Main
   OperationForm
   PeoplePage
@@ -53,6 +55,8 @@ qt_add_qml_module(mymoney_ui
     controllers/category_editor.h
     controllers/currency_editor.cpp
     controllers/currency_editor.h
+    controllers/label_editor.cpp
+    controllers/label_editor.h
     controllers/operation_editor.cpp
     controllers/operation_editor.h
     controllers/person_editor.cpp
@@ -77,6 +81,8 @@ qt_add_qml_module(mymoney_ui
     models/currency_rates_model.h
     models/journal_model.cpp
     models/journal_model.h
+    models/labels_model.cpp
+    models/labels_model.h
     models/people_model.cpp
     models/people_model.h
     money_format.cpp

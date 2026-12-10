@@ -11,9 +11,14 @@ import MyMoney.UI
 // The Accounts tab (ADR-0016): every account with its balance and the totals
 // per currency below, then all of them in the display currency (ADR-0020) -
 // a tap on that line chooses the currency. Tap an account to edit it, + to
-// enter an operation; new accounts are added from the menu.
+// enter an operation; new accounts, categories, currencies and labels are
+// reached from the menu.
 Page {
     id: page
+
+    // A tap on a label of the Labels page; Main.qml shows the journal
+    // filtered by it.
+    signal labelChosen(labelId: double)
 
     title: qsTr("Accounts")
 
@@ -56,6 +61,10 @@ Page {
                     MenuItem {
                         text: qsTr("Currencies")
                         onTriggered: page.StackView.view.push(currenciesPage)
+                    }
+                    MenuItem {
+                        text: qsTr("Labels")
+                        onTriggered: page.StackView.view.push(labelsPage)
                     }
                     MenuItem {
                         text: qsTr("Show archived")
@@ -238,5 +247,13 @@ Page {
         id: currenciesPage
 
         CurrenciesPage {}
+    }
+
+    Component {
+        id: labelsPage
+
+        LabelsPage {
+            onLabelChosen: labelId => page.labelChosen(labelId)
+        }
     }
 }

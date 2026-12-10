@@ -102,7 +102,15 @@ ApplicationWindow {
         StackView {
             id: accountsStack
 
-            initialItem: AccountsPage {}
+            initialItem: AccountsPage {
+                // A tap on a label (Labels page): its operations in the
+                // journal.
+                onLabelChosen: labelId => {
+                    JournalModel.labelId = labelId;
+                    journalStack.popToIndex(0);
+                    pages.setCurrentIndex(1);
+                }
+            }
         }
 
         StackView {

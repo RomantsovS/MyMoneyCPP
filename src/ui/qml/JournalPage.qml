@@ -73,7 +73,7 @@ Page {
 
         // The active filters; a tap removes one.
         Flow {
-            visible: JournalModel.accountId >= 0 || JournalModel.personId >= 0 || JournalModel.categoryId >= 0 || JournalModel.searching
+            visible: JournalModel.accountId >= 0 || JournalModel.personId >= 0 || JournalModel.categoryId >= 0 || JournalModel.labelId >= 0 || JournalModel.searching
             Layout.fillWidth: true
             Layout.leftMargin: 16
             Layout.rightMargin: 16
@@ -93,6 +93,11 @@ Page {
                 visible: JournalModel.categoryId >= 0
                 text: JournalModel.categoryName + "  ×"
                 onClicked: JournalModel.categoryId = -1
+            }
+            Button {
+                visible: JournalModel.labelId >= 0
+                text: JournalModel.labelName + "  ×"
+                onClicked: JournalModel.labelId = -1
             }
             Button {
                 visible: JournalModel.searching
@@ -136,6 +141,7 @@ Page {
                 required property string refundNote
                 required property bool overRefunded
                 required property string sharesNote
+                required property string labels
 
                 width: ListView.view.width
 
@@ -157,6 +163,14 @@ Page {
                         visible: text !== ""
                         text: [row.account, row.comment].filter(part => part !== "").join(" · ")
                         opacity: 0.7
+                        elide: Label.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    // Its labels (ADR-0024).
+                    Label {
+                        visible: row.labels !== ""
+                        text: row.labels
+                        color: Material.accent
                         elide: Label.ElideRight
                         Layout.fillWidth: true
                     }

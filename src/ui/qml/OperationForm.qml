@@ -9,7 +9,8 @@ import QtQuick.Layouts
 import MyMoney.UI
 
 // The operation form (ADR-0017): an expense, an income, a transfer or a
-// refund (ADR-0022); an expense may be shared with people (ADR-0023). The amount has the focus when the page opens, the
+// refund (ADR-0022); an expense may be shared with people (ADR-0023); any
+// operation may have labels (ADR-0024). The amount has the focus when the page opens, the
 // account and the date are pre-filled, a recent category is one tap. The
 // state lives in the OperationEditor singleton; this page only binds to it.
 Page {
@@ -349,6 +350,90 @@ Page {
                 placeholderText: qsTr("Comment")
                 text: OperationEditor.comment
                 onTextEdited: OperationEditor.comment = text
+            }
+
+            // The labels (ADR-0024): chips with ×, a field that suggests
+            // labels or creates a new one, and the recent labels.
+            Flow {
+                visible: OperationEditor.labels.length > 0
+                Layout.fillWidth: true
+                spacing: 8
+
+                Repeater {
+                    model: OperationEditor.labels
+
+                    delegate: Button {
+                        // A map {labelId, name, archived} (OperationEditor).
+                        required property var modelData
+                        required property int index
+
+                        text: modelData.name + "  ×"
+                        highlighted: true
+                        opacity: modelData.archived ? 0.6 : 1
+                        // The label field keeps the focus (and the
+                        // keyboard stays open).
+                        focusPolicy: Qt.NoFocus
+                        onClicked: OperationEditor.removeLabel(index)
+                    }
+                }
+            }
+
+            TextField {
+                Layout.fillWidth: true
+                placeholderText: qsTr("Add label")
+                // Every letter at once, not a word at the end: the
+                // suggestions follow the typing.
+                inputMethodHints: Qt.ImhNoPredictiveText
+                text: OperationEditor.labelText
+                onTextEdited: OperationEditor.labelText = text
+                onAccepted: OperationEditor.acceptLabelText()
+            }
+
+            Repeater {
+                model: OperationEditor.labelSuggestions
+
+                delegate: ItemDelegate {
+                    // A map {labelId, name}; labelId -1: a new label.
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    text: modelData.labelId < 0 ? qsTr("Create \"%1\"").arg(modelData.name) : modelData.name
+                    focusPolicy: Qt.NoFocus
+                    onClicked: {
+                        if (modelData.labelId < 0)
+                            OperationEditor.acceptLabelText();
+                        else
+                            OperationEditor.addLabel(modelData.labelId);
+                    }
+                }
+            }
+
+            Label {
+                visible: OperationEditor.labelNote !== ""
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: Material.secondaryTextColor
+                text: OperationEditor.labelNote
+            }
+
+            Flow {
+                visible: OperationEditor.labelText.trim() === "" && OperationEditor.recentLabels.length > 0
+                Layout.fillWidth: true
+                spacing: 8
+
+                Repeater {
+                    model: OperationEditor.recentLabels
+
+                    delegate: Button {
+                        // A map {labelId, name} (OperationEditor).
+                        required property var modelData
+
+                        text: modelData.name
+                        flat: true
+                        focusPolicy: Qt.NoFocus
+                        onClicked: OperationEditor.addLabel(modelData.labelId)
+                    }
+                }
             }
 
             Label {

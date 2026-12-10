@@ -93,6 +93,8 @@ class OperationEditorTest : public UiTest {
           .refund_service = services_.refund_service(),
           .persons = services_.persons(),
           .debt_service = services_.debt_service(),
+          .labels = services_.labels(),
+          .label_service = services_.label_service(),
       },
       [] { return Date(2026, 10, 25); }};
   QSignalSpy saved_{&editor_, &OperationEditor::saved};

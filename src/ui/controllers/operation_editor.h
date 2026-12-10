@@ -19,17 +19,20 @@
 #include "core/category.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
+#include "core/repositories/label_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/repositories/person_repository.h"
 #include "core/services/balance_service.h"
 #include "core/services/conversion_service.h"
 #include "core/services/debt_service.h"
+#include "core/services/label_service.h"
 #include "core/services/operation_service.h"
 #include "core/services/refund_service.h"
 #include "core/strong_id.h"
@@ -119,6 +122,23 @@ class OperationEditor : public QObject {
   Q_PROPERTY(int month READ month NOTIFY changed FINAL)
   Q_PROPERTY(int day READ day NOTIFY changed FINAL)
   Q_PROPERTY(QString comment READ comment WRITE setComment NOTIFY changed FINAL)
+  // The operation's labels (ADR-0024) as chips, maps {labelId, name,
+  // archived}; labelId -1 is a new label, created by save().
+  Q_PROPERTY(QVariantList labels READ labels NOTIFY labelsChanged FINAL)
+  // Up to kRecentLabelCount active labels the operation does not have yet,
+  // maps {labelId, name}, newest first. Nothing is pre-filled.
+  Q_PROPERTY(
+      QVariantList recentLabels READ recentLabels NOTIFY labelsChanged FINAL)
+  // The "Add label" field and what it suggests: up to kLabelSuggestionCount
+  // active labels the operation does not have whose name contains the text
+  // (case ignored), maps {labelId, name}; then, if no label has exactly that
+  // name, {labelId: -1, name} for "Create 'name'".
+  Q_PROPERTY(QString labelText READ labelText WRITE setLabelText NOTIFY
+                 labelTextChanged FINAL)
+  Q_PROPERTY(QVariantList labelSuggestions READ labelSuggestions NOTIFY
+                 labelTextChanged FINAL)
+  // Why the typed name cannot be added: it is an archived label's.
+  Q_PROPERTY(QString labelNote READ labelNote NOTIFY labelTextChanged FINAL)
   // Everything needed is filled in and the amounts can be read; the core
   // checks the rest on save().
   Q_PROPERTY(bool valid READ valid NOTIFY changed FINAL)
@@ -137,6 +157,8 @@ class OperationEditor : public QObject {
 
  public:
   static constexpr int kRecentCategoryCount = 6;
+  static constexpr int kRecentLabelCount = 5;
+  static constexpr int kLabelSuggestionCount = 8;
 
   using TodayFunction = std::function<std::chrono::year_month_day()>;
 
@@ -153,6 +175,8 @@ class OperationEditor : public QObject {
     core::RefundService* refund_service;
     core::PersonRepository* persons;
     core::DebtService* debt_service;
+    core::LabelRepository* labels;
+    core::LabelService* label_service;
   };
 
   // `today` gives the current date (injected so tests are repeatable).
@@ -210,6 +234,12 @@ class OperationEditor : public QObject {
   [[nodiscard]] int day() const;
   [[nodiscard]] QString comment() const { return comment_; }
   void setComment(const QString& comment);
+  [[nodiscard]] QVariantList labels() const;
+  [[nodiscard]] QVariantList recentLabels() const { return recent_labels_; }
+  [[nodiscard]] QString labelText() const { return label_text_; }
+  void setLabelText(const QString& text);
+  [[nodiscard]] QVariantList labelSuggestions() const;
+  [[nodiscard]] QString labelNote() const;
   [[nodiscard]] bool valid() const;
   [[nodiscard]] QString errorText() const { return error_text_; }
   [[nodiscard]] QString warningText() const { return warning_text_; }
@@ -221,9 +251,9 @@ class OperationEditor : public QObject {
   // The form for an existing operation (ADR-0019); false (and errorText) if
   // it cannot be loaded.
   Q_INVOKABLE bool load(qint64 operation_id);
-  // A new refund of the stored expense being edited (ADR-0022): its account
-  // and category, the amount not refunded yet, today. False (and errorText)
-  // unless canRefund.
+  // A new refund of the stored expense being edited (ADR-0022): its account,
+  // category and labels (ADR-0024), the amount not refunded yet, today. False
+  // (and errorText) unless canRefund.
   Q_INVOKABLE bool startRefund();
   // The account, the target account of a transfer, the category. Unknown
   // ids are ignored (the pickers only offer existing ones), and so are
@@ -243,6 +273,15 @@ class OperationEditor : public QObject {
   // Divides the amount equally between you and the people sharing it: they
   // get it rounded down to the minor unit, the rest is yours.
   Q_INVOKABLE void splitEqually();
+  // The labels (ADR-0024). addLabel() adds an active label from the
+  // catalogue (a suggestion or a recent label) and clears labelText; unknown,
+  // archived and present ones are ignored. acceptLabelText() (Enter, or the
+  // "Create" suggestion) adds the active label named exactly labelText, or a
+  // new label of that name if no label has it, and clears labelText.
+  // removeLabel() ignores an index out of range.
+  Q_INVOKABLE void addLabel(qint64 label_id);
+  Q_INVOKABLE void acceptLabelText();
+  Q_INVOKABLE void removeLabel(int index);
   Q_INVOKABLE void setToday();
   Q_INVOKABLE void setYesterday();
   // From the calendar, as numbers (month 1..12): a JavaScript Date would be a
@@ -250,11 +289,11 @@ class OperationEditor : public QObject {
   Q_INVOKABLE void setDate(int year, int month, int day);
   // Shows the rate the other way round; the amounts stay.
   Q_INVOKABLE void flipRate();
-  // Posts the operation, or updates the one being edited. True, savedText
-  // and saved() on success; false and errorText otherwise. Unless
-  // `confirmed`, it first checks the balances (ADR-0021) and the refunds
-  // (ADR-0022): on a warning it saves nothing and returns false with
-  // warningText, and the form asks the user to confirm.
+  // Posts the operation, or updates the one being edited; the new labels
+  // are created first (ADR-0024). True, savedText and saved() on success; false
+  // and errorText otherwise. Unless `confirmed`, it first checks the balances
+  // (ADR-0021) and the refunds (ADR-0022): on a warning it saves nothing and
+  // returns false with warningText, and the form asks the user to confirm.
   Q_INVOKABLE bool save(bool confirmed = false);
   // Deletes the operation being edited. True, savedText and saved() on
   // success; false and errorText otherwise. The balance check as in save().
@@ -263,6 +302,8 @@ class OperationEditor : public QObject {
  signals:
   void changed();
   void sharesChanged();
+  void labelsChanged();
+  void labelTextChanged();
   void saved();
 
  private:
@@ -272,6 +313,13 @@ class OperationEditor : public QObject {
     core::Account account;
     int minor_digits;
     QString label;  // its name, or "Anna · EUR" for a person's account
+  };
+
+  // A label of the operation; no id: a new one, created on save().
+  struct LabelChip {
+    std::optional<core::LabelId> id;
+    QString name;
+    bool archived = false;
   };
 
   // One person sharing an expense, and their amount as typed.
@@ -292,6 +340,18 @@ class OperationEditor : public QObject {
   // otherwise the first other active account.
   void FillToAccount();
   void LoadRecentCategories();
+  // Reads the label catalogue again (startNew(), load()).
+  void LoadLabelCatalogue();
+  // The chips of stored labels, in name order (case ignored).
+  [[nodiscard]] std::vector<LabelChip> LabelChips(
+      const std::vector<core::LabelId>& ids) const;
+  // The label of the catalogue with this id, if any.
+  [[nodiscard]] const core::Label* FindLabel(core::LabelId id) const;
+  [[nodiscard]] bool HasLabel(core::LabelId id) const;
+  // After the chips changed: the recent labels, then both signals.
+  void LabelsUpdated();
+  // Creates the new labels; the ids of all the chips.
+  [[nodiscard]] core::Result<std::vector<core::LabelId>> CreateNewLabels();
   // Creates, keeps or drops the linked fields after the accounts or the type
   // changed, and fetches the market rate for the date.
   void UpdateLinkedFields();
@@ -341,6 +401,10 @@ class OperationEditor : public QObject {
   std::optional<core::Category> category_;
   std::vector<ShareRow> shares_;
   QVariantList recent_categories_;
+  std::vector<core::Label> label_catalogue_;  // every label, by name
+  std::vector<LabelChip> labels_;
+  QVariantList recent_labels_;
+  QString label_text_;
   std::chrono::year_month_day date_{};  // set to today by the constructor
   bool accounts_chosen_ = false;  // the user picked an account in this form
   std::optional<core::OperationId> operation_id_;  // the one being edited

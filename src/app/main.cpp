@@ -26,6 +26,7 @@
 #include "ui/controllers/account_editor.h"
 #include "ui/controllers/category_editor.h"
 #include "ui/controllers/currency_editor.h"
+#include "ui/controllers/label_editor.h"
 #include "ui/controllers/operation_editor.h"
 #include "ui/controllers/person_editor.h"
 #include "ui/controllers/rate_downloader.h"
@@ -38,6 +39,7 @@
 #include "ui/models/currency_list_model.h"
 #include "ui/models/currency_rates_model.h"
 #include "ui/models/journal_model.h"
+#include "ui/models/labels_model.h"
 #include "ui/models/people_model.h"
 #include "ui/network_fetch.h"
 #include "ui/singleton_instance.h"
@@ -57,6 +59,8 @@ using mymoney::ui::CurrencyEditor;
 using mymoney::ui::CurrencyListModel;
 using mymoney::ui::CurrencyRatesModel;
 using mymoney::ui::JournalModel;
+using mymoney::ui::LabelEditor;
+using mymoney::ui::LabelsModel;
 using mymoney::ui::OperationEditor;
 using mymoney::ui::PeopleModel;
 using mymoney::ui::PersonEditor;
@@ -129,7 +133,8 @@ int main(int argc, char* argv[]) {
                                  services.category_service());
   JournalModel journal(services.accounts(), services.categories(),
                        services.currencies(), services.operations(),
-                       services.persons(), mymoney::ui::LocalToday);
+                       services.persons(), services.labels(),
+                       mymoney::ui::LocalToday);
   OperationEditor operation_editor(
       {
           .accounts = services.accounts(),
@@ -142,12 +147,16 @@ int main(int argc, char* argv[]) {
           .refund_service = services.refund_service(),
           .persons = services.persons(),
           .debt_service = services.debt_service(),
+          .labels = services.labels(),
+          .label_service = services.label_service(),
       },
       mymoney::ui::LocalToday);
   PeopleModel people(services.persons(), services.accounts(),
                      services.currencies(), services.balance_service(),
                      services.conversion_service(), mymoney::ui::LocalToday);
   PersonEditor person_editor(services.persons(), services.person_service());
+  LabelsModel labels(services.labels());
+  LabelEditor label_editor(services.labels(), services.label_service());
   // The People tab's totals use the Accounts page's display currency.
   QObject::connect(&account_list, &AccountListModel::loaded, &people, [&] {
     people.setDisplayCurrency(account_list.displayCurrency());
@@ -199,6 +208,14 @@ int main(int argc, char* argv[]) {
                    &PeopleModel::reload);
   QObject::connect(&person_editor, &PersonEditor::saved, &journal,
                    &JournalModel::reload);
+  // The counts of the Labels page change with operations (which may also
+  // create labels); names and the archived flag with the label form.
+  QObject::connect(&operation_editor, &OperationEditor::saved, &labels,
+                   &LabelsModel::reload);
+  QObject::connect(&label_editor, &LabelEditor::saved, &labels,
+                   &LabelsModel::reload);
+  QObject::connect(&label_editor, &LabelEditor::saved, &journal,
+                   &JournalModel::reload);
 
   // D12, option B: QML gets exactly these objects as its singletons.
   const SingletonInstance<AccountListModel>::Registration account_list_qml(
@@ -229,6 +246,9 @@ int main(int argc, char* argv[]) {
   const SingletonInstance<PeopleModel>::Registration people_qml(&people);
   const SingletonInstance<PersonEditor>::Registration person_editor_qml(
       &person_editor);
+  const SingletonInstance<LabelsModel>::Registration labels_qml(&labels);
+  const SingletonInstance<LabelEditor>::Registration label_editor_qml(
+      &label_editor);
 
   // On start, unless a download already worked today (ADR-0020). It runs
   // while the event loop runs; a failure shows on the Currencies page.

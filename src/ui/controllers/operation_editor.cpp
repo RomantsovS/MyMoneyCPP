@@ -30,6 +30,7 @@
 #include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/person.h"
@@ -37,11 +38,13 @@
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
+#include "core/repositories/label_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/repositories/person_repository.h"
 #include "core/services/balance_service.h"
 #include "core/services/conversion_service.h"
 #include "core/services/debt_service.h"
+#include "core/services/label_service.h"
 #include "core/services/operation_service.h"
 #include "core/services/refund_service.h"
 #include "core/strong_id.h"
@@ -88,6 +91,16 @@ core::CategoryKind KindOf(core::OperationType type) {
                                               : core::CategoryKind::kExpense;
 }
 
+// A label for QML (ADR-0024): {labelId, name}; labelId -1 if it has none
+// yet.
+QVariantMap LabelMap(std::optional<core::LabelId> id, const QString& name) {
+  const qint64 label_id = id.has_value() ? id->value() : -1;
+  return {
+      {QStringLiteral("labelId"), QVariant::fromValue(label_id)},
+      {QStringLiteral("name"), name},
+  };
+}
+
 std::unexpected<core::Error> Incomplete(std::string_view what) {
   return core::MakeError(core::ErrorCode::kInvalidArgument, std::string(what));
 }
@@ -116,7 +129,8 @@ OperationEditor::OperationEditor(const Services& services, TodayFunction today,
           services_.balance_service != nullptr &&
           services_.conversion_service != nullptr &&
           services_.refund_service != nullptr && services_.persons != nullptr &&
-          services_.debt_service != nullptr && today_ != nullptr,
+          services_.debt_service != nullptr && services_.labels != nullptr &&
+          services_.label_service != nullptr && today_ != nullptr,
       "OperationEditor needs its repositories, services and today");
   date_ = today_();
 }
@@ -384,6 +398,63 @@ void OperationEditor::setComment(const QString& comment) {
   }
 }
 
+QVariantList OperationEditor::labels() const {
+  QVariantList labels;
+  for (const LabelChip& chip : labels_) {
+    QVariantMap label = LabelMap(chip.id, chip.name);
+    label.insert(QStringLiteral("archived"), chip.archived);
+    labels.append(label);
+  }
+  return labels;
+}
+
+void OperationEditor::setLabelText(const QString& text) {
+  if (text != label_text_) {
+    label_text_ = text;
+    emit labelTextChanged();
+  }
+}
+
+QVariantList OperationEditor::labelSuggestions() const {
+  const QString text = label_text_.trimmed();
+  if (text.isEmpty()) {
+    return {};
+  }
+  QVariantList suggestions;
+  bool name_taken = false;  // by a label or a new chip
+  for (const core::Label& label : label_catalogue_) {
+    const QString name = QString::fromStdString(label.name);
+    name_taken = name_taken || name == text;
+    // Case ignored for every alphabet (QString knows Unicode); SQL LIKE
+    // would only fold ASCII letters (ADR-0024).
+    if (!label.archived && !HasLabel(label.id) &&
+        suggestions.size() < kLabelSuggestionCount &&
+        name.contains(text, Qt::CaseInsensitive)) {
+      suggestions.append(LabelMap(label.id, name));
+    }
+  }
+  name_taken =
+      name_taken || std::ranges::any_of(labels_, [&](const LabelChip& chip) {
+        return chip.name == text;
+      });
+  if (!name_taken) {
+    suggestions.append(LabelMap(std::nullopt, text));
+  }
+  return suggestions;
+}
+
+QString OperationEditor::labelNote() const {
+  const std::string text = label_text_.trimmed().toStdString();
+  const auto label =
+      std::ranges::find(label_catalogue_, text, &core::Label::name);
+  if (label == label_catalogue_.end() || !label->archived ||
+      HasLabel(label->id)) {
+    return {};
+  }
+  return tr("'%1' is archived. Unarchive it on the Labels page to add it.")
+      .arg(QString::fromStdString(label->name));
+}
+
 bool OperationEditor::valid() const {
   if (!account_.has_value()) {
     return false;
@@ -418,6 +489,8 @@ void OperationEditor::startNew() {
   shares_.clear();
   date_ = today_();
   comment_.clear();
+  labels_.clear();
+  label_text_.clear();
   error_text_.clear();
   warning_text_.clear();
   saved_text_.clear();
@@ -427,8 +500,10 @@ void OperationEditor::startNew() {
   ApplyDefaultAccounts();
   UpdateLinkedFields();
   LoadRecentCategories();
+  LoadLabelCatalogue();
   emit changed();
   emit sharesChanged();
+  LabelsUpdated();
 }
 
 void OperationEditor::chooseAccount(qint64 account_id) {
@@ -548,6 +623,51 @@ void OperationEditor::splitEqually() {
   emit sharesChanged();
 }
 
+void OperationEditor::addLabel(qint64 label_id) {
+  const core::Label* label = FindLabel(core::LabelId(label_id));
+  if (label == nullptr || label->archived || HasLabel(label->id)) {
+    return;
+  }
+  labels_.push_back({
+      .id = label->id,
+      .name = QString::fromStdString(label->name),
+      .archived = false,
+  });
+  label_text_.clear();
+  LabelsUpdated();
+}
+
+void OperationEditor::acceptLabelText() {
+  const QString text = label_text_.trimmed();
+  if (text.isEmpty()) {
+    return;
+  }
+  const auto label = std::ranges::find(label_catalogue_, text.toStdString(),
+                                       &core::Label::name);
+  if (label != label_catalogue_.end()) {
+    if (label->archived) {
+      return;  // labelNote says why
+    }
+    if (!HasLabel(label->id)) {
+      labels_.push_back({.id = label->id, .name = text, .archived = false});
+    }
+  } else if (std::ranges::none_of(labels_, [&](const LabelChip& chip) {
+               return chip.name == text;
+             })) {
+    labels_.push_back({.id = std::nullopt, .name = text, .archived = false});
+  }
+  label_text_.clear();
+  LabelsUpdated();
+}
+
+void OperationEditor::removeLabel(int index) {
+  if (index < 0 || std::cmp_greater_equal(index, labels_.size())) {
+    return;
+  }
+  labels_.erase(std::next(labels_.begin(), index));
+  LabelsUpdated();
+}
+
 // A new date can have another market rate.
 void OperationEditor::setToday() {
   date_ = today_();
@@ -636,9 +756,11 @@ bool OperationEditor::load(qint64 operation_id) {
   }
   operation_id_ = operation->id;
   accounts_chosen_ = true;
+  labels_ = LabelChips(draft.labels());
   LoadRecentCategories();
   emit changed();
   emit sharesChanged();
+  LabelsUpdated();
   return true;
 }
 
@@ -684,9 +806,12 @@ bool OperationEditor::startRefund() {
   category_ = std::move(category);
   refund_of_ = *expense;
   accounts_chosen_ = true;
+  // Archived ones too: the expense has them (ADR-0024 amendment).
+  labels_ = LabelChips(expense->draft.labels());
   UpdateLinkedFields();
   LoadRecentCategories();
   emit changed();
+  LabelsUpdated();
   return true;
 }
 
@@ -697,11 +822,19 @@ bool OperationEditor::save(bool confirmed) {
     return false;
   }
   core::Result<core::Operation> stored =
-      draft.and_then([&](const core::OperationDraft& valid) {
-        return operation_id_.has_value()
-                   ? services_.operation_service->Update(*operation_id_, valid)
-                   : services_.operation_service->Post(valid);
+      draft.and_then([&](core::OperationDraft valid) {
+        // New labels right before the operation (ADR-0024); if it then
+        // fails, they stay unused.
+        return CreateNewLabels().and_then(
+            [&](std::vector<core::LabelId> label_ids) {
+              valid.SetLabels(std::move(label_ids));
+              return operation_id_.has_value()
+                         ? services_.operation_service->Update(*operation_id_,
+                                                               valid)
+                         : services_.operation_service->Post(valid);
+            });
       });
+  emit labelsChanged();  // new labels have ids now
   if (!stored) {
     error_text_ = QString::fromStdString(stored.error().message);
     saved_text_.clear();
@@ -1047,6 +1180,90 @@ void OperationEditor::LoadRecentCategories() {
           {QStringLiteral("name"), QString::fromStdString(category->name)}});
     }
   }
+}
+
+void OperationEditor::LoadLabelCatalogue() {
+  core::Result<std::vector<core::Label>> labels = services_.labels->List();
+  // Without it the form offers no labels; the operation's own are still
+  // read one by one (LabelChips).
+  label_catalogue_ = labels ? std::move(*labels) : std::vector<core::Label>{};
+}
+
+const core::Label* OperationEditor::FindLabel(core::LabelId id) const {
+  const auto label = std::ranges::find(label_catalogue_, id, &core::Label::id);
+  return label != label_catalogue_.end() ? &*label : nullptr;
+}
+
+bool OperationEditor::HasLabel(core::LabelId id) const {
+  return std::ranges::any_of(
+      labels_, [&](const LabelChip& chip) { return chip.id == id; });
+}
+
+std::vector<OperationEditor::LabelChip> OperationEditor::LabelChips(
+    const std::vector<core::LabelId>& ids) const {
+  std::vector<LabelChip> chips;
+  for (const core::LabelId id : ids) {
+    if (const core::Label* label = FindLabel(id)) {
+      chips.push_back({
+          .id = id,
+          .name = QString::fromStdString(label->name),
+          .archived = label->archived,
+      });
+    } else {
+      // Kept even if it cannot be read: saving must not drop it.
+      const core::Result<core::Label> stored = services_.labels->Get(id);
+      chips.push_back({
+          .id = id,
+          .name = stored ? QString::fromStdString(stored->name)
+                         : QStringLiteral("#%1").arg(id.value()),
+          .archived = stored && stored->archived,
+      });
+    }
+  }
+  // As the journal lists them.
+  std::ranges::sort(chips, [](const LabelChip& a, const LabelChip& b) {
+    return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
+  });
+  return chips;
+}
+
+void OperationEditor::LabelsUpdated() {
+  recent_labels_.clear();
+  // The ones the operation has are skipped, so ask for that many more.
+  const core::Result<std::vector<core::LabelId>> ids =
+      services_.operations->RecentLabels(kRecentLabelCount +
+                                         static_cast<int>(labels_.size()));
+  if (ids) {  // only a convenience: the field still finds every label
+    for (const core::LabelId id : *ids) {
+      const core::Label* label = FindLabel(id);
+      if (label != nullptr && !HasLabel(id) &&
+          recent_labels_.size() < kRecentLabelCount) {
+        recent_labels_.append(
+            LabelMap(id, QString::fromStdString(label->name)));
+      }
+    }
+  }
+  emit labelsChanged();
+  emit labelTextChanged();
+}
+
+core::Result<std::vector<core::LabelId>> OperationEditor::CreateNewLabels() {
+  std::vector<core::LabelId> ids;
+  ids.reserve(labels_.size());
+  for (LabelChip& chip : labels_) {
+    if (!chip.id.has_value()) {
+      core::Result<core::Label> created =
+          services_.label_service->Create(chip.name.toStdString());
+      if (!created) {
+        return std::unexpected(created.error());
+      }
+      // A second save() after a failed one does not create it again.
+      chip.id = created->id;
+      label_catalogue_.push_back(std::move(*created));
+    }
+    ids.push_back(*chip.id);
+  }
+  return ids;
 }
 
 core::Result<core::OperationDraft> OperationEditor::BuildDraft() const {

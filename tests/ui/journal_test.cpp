@@ -61,10 +61,13 @@ class JournalModelTest : public WithEuro {
   core::Category salary_ = AddCategory("Salary", CategoryKind::kIncome);
 
   // "Today" is Sunday, 25 October 2026.
-  JournalModel model_{
-      services_.accounts(),   services_.categories(),
-      services_.currencies(), services_.operations(),
-      services_.persons(),    [] { return Date(2026, 10, 25); }};
+  JournalModel model_{services_.accounts(),
+                      services_.categories(),
+                      services_.currencies(),
+                      services_.operations(),
+                      services_.persons(),
+                      services_.labels(),
+                      [] { return Date(2026, 10, 25); }};
   QAbstractItemModelTester tester_{
       &model_, QAbstractItemModelTester::FailureReportingMode::Fatal};
 };

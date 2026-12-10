@@ -31,12 +31,14 @@
 #include "core/check.h"
 #include "core/currency.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/person.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
+#include "core/repositories/label_repository.h"
 #include "core/repositories/operation_repository.h"
 #include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
@@ -50,6 +52,7 @@ namespace {
 using AccountInfo = JournalModel::AccountInfo;
 using AccountNames = std::map<core::AccountId, AccountInfo>;
 using CategoryNames = std::map<core::CategoryId, QString>;
+using LabelNames = std::map<core::LabelId, QString>;
 
 QVariantMap Choice(qint64 id, const QString& name) {
   return {{QStringLiteral("id"), QVariant::fromValue(id)},
@@ -148,6 +151,36 @@ QVariantList PersonChoices(const std::vector<core::Person>& persons) {
         Choice(person.id.value(), QString::fromStdString(person.name)));
   }
   return choices;
+}
+
+// "Any label", then every label - also archived ones; by name.
+QVariantList LabelChoices(const std::vector<core::Label>& labels) {
+  QVariantList choices{Choice(-1, JournalModel::tr("Any label"))};
+  for (const core::Label& label : labels) {
+    choices.append(
+        Choice(label.id.value(), QString::fromStdString(label.name)));
+  }
+  return choices;
+}
+
+LabelNames NamesOf(const std::vector<core::Label>& labels) {
+  LabelNames names;
+  for (const core::Label& label : labels) {
+    names.emplace(label.id, QString::fromStdString(label.name));
+  }
+  return names;
+}
+
+// The operation's labels by name (ADR-0024): "Rome, Vacation 2026.08".
+QString LabelsText(const core::OperationDraft& draft, const LabelNames& names) {
+  QStringList texts;
+  for (const core::LabelId id : draft.labels()) {
+    const auto name = names.find(id);
+    texts.append(name != names.end() ? name->second
+                                     : QStringLiteral("#%1").arg(id.value()));
+  }
+  texts.sort(Qt::CaseInsensitive);
+  return texts.join(QStringLiteral(", "));
 }
 
 // A joint expense (ADR-0023): "your share 30.00 · Anna 30.00, Boris 30.00".
@@ -285,7 +318,8 @@ JournalModel::JournalModel(core::AccountRepository* accounts,
                            core::CategoryRepository* categories,
                            core::CurrencyRepository* currencies,
                            core::OperationRepository* operations,
-                           core::PersonRepository* persons, TodayFunction today,
+                           core::PersonRepository* persons,
+                           core::LabelRepository* labels, TodayFunction today,
                            QObject* parent)
     : QAbstractListModel(parent),
       accounts_(accounts),
@@ -293,11 +327,12 @@ JournalModel::JournalModel(core::AccountRepository* accounts,
       currencies_(currencies),
       operations_(operations),
       persons_(persons),
+      labels_(labels),
       today_(std::move(today)),
       month_(CurrentMonth(today_)) {
   core::Check(accounts_ != nullptr && categories_ != nullptr &&
                   currencies_ != nullptr && operations_ != nullptr &&
-                  persons_ != nullptr,
+                  persons_ != nullptr && labels_ != nullptr,
               "JournalModel needs its repositories");
 }
 
@@ -338,6 +373,8 @@ QVariant JournalModel::data(const QModelIndex& index, int role) const {
       return row.over_refunded;
     case kSharesNoteRole:
       return row.shares_note;
+    case kLabelsRole:
+      return row.labels;
     default:
       return {};
   }
@@ -355,6 +392,7 @@ QHash<int, QByteArray> JournalModel::roleNames() const {
       {kRefundNoteRole, "refundNote"},
       {kOverRefundedRole, "overRefunded"},
       {kSharesNoteRole, "sharesNote"},
+      {kLabelsRole, "labels"},
   };
 }
 
@@ -417,6 +455,23 @@ QString JournalModel::categoryName() const {
   return {};
 }
 
+void JournalModel::setLabelId(qint64 label_id) {
+  if (label_id != label_id_) {
+    label_id_ = label_id;
+    reload();
+  }
+}
+
+QString JournalModel::labelName() const {
+  for (const QVariant& choice : label_choices_) {
+    const QVariantMap map = choice.toMap();
+    if (map.value(QStringLiteral("id")).toLongLong() == label_id_) {
+      return map.value(QStringLiteral("name")).toString();
+    }
+  }
+  return {};
+}
+
 void JournalModel::setCommentText(const QString& text) {
   if (text != comment_text_) {
     comment_text_ = text;
@@ -439,10 +494,21 @@ void JournalModel::reload() {
   QVariantList account_choices;
   QVariantList category_choices;
   QVariantList person_choices;
+  QVariantList label_choices;
+  LabelNames label_names;
   bool truncated = false;
 
   // The names behind the ids, then the operations.
-  const core::Result<std::vector<core::Person>> persons = persons_->List();
+  const core::Result<std::vector<core::Person>> persons =
+      labels_->List().and_then([&](const std::vector<core::Label>& labels) {
+        label_choices = LabelChoices(labels);
+        label_names = NamesOf(labels);
+        // A deleted label filters nothing any more.
+        if (label_id_ >= 0 && !label_names.contains(core::LabelId(label_id_))) {
+          label_id_ = -1;
+        }
+        return persons_->List();
+      });
   const core::Status status =
       persons
           .and_then([&](const std::vector<core::Person>& all) {
@@ -468,7 +534,7 @@ void JournalModel::reload() {
                                 [&](const std::vector<core::RefundedTotal>&
                                         totals) {
                                   rows = MakeRows(operations, accounts,
-                                                  NamesOf(all),
+                                                  NamesOf(all), label_names,
                                                   TotalsById(totals));
                                 });
                       });
@@ -488,6 +554,7 @@ void JournalModel::reload() {
   account_choices_ = std::move(account_choices);
   category_choices_ = std::move(category_choices);
   person_choices_ = std::move(person_choices);
+  label_choices_ = std::move(label_choices);
   emit loaded();
 }
 
@@ -495,6 +562,7 @@ std::vector<JournalModel::Row> JournalModel::MakeRows(
     const std::vector<core::Operation>& operations,
     const std::map<core::AccountId, AccountInfo>& accounts,
     const std::map<core::CategoryId, QString>& categories,
+    const std::map<core::LabelId, QString>& labels,
     const std::map<core::OperationId, std::int64_t>& refunded) const {
   std::vector<Row> rows;
   rows.reserve(operations.size());
@@ -512,6 +580,7 @@ std::vector<JournalModel::Row> JournalModel::MakeRows(
         .refund_note = {},
         .over_refunded = false,
         .shares_note = SharesNote(draft, accounts),
+        .labels = LabelsText(draft, labels),
     };
     if (const auto total = refunded.find(operation.id);
         total != refunded.end()) {
@@ -538,6 +607,9 @@ core::OperationFilter JournalModel::Filter() const {
   }
   if (category_id_ >= 0) {
     filter.category_id = core::CategoryId(category_id_);
+  }
+  if (label_id_ >= 0) {
+    filter.label_id = core::LabelId(label_id_);
   }
   if (searching()) {
     // The whole history; one more than shown tells whether it was cut.
