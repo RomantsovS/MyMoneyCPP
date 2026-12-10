@@ -638,12 +638,15 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 - **Decisions:** D32 ✔ — design in [ADR-0024](adr/0024-labels.md).
 
 ### M7f — Income/expense report
-- **Build:** income and expenses by category tree, per currency (no conversion — ADR-0004);
-  period, account, category and label filters; joint expenses count only your share.
+- **Build:** income and expenses by category tree (groups with their categories, largest
+  first), per currency without conversion (ADR-0004), one currency at a time; a month, a
+  year or a custom range; account, category and label filters; joint expenses count only
+  your share, also with an account filter; refunds on their own date. A *Report* tab; a tap
+  on a category opens the journal; `report` in the CLI.
 - **Learn:** aggregate SQL, report UI (tree / table), Qt Graphs basics (optional).
 - **Done when:** a month's report matches the same month in the old app (checked again with
   the full history after M8).
-- **Decisions:** D33.
+- **Decisions:** D33 — design in [ADR-0025](adr/0025-income-expense-report.md).
 
 ### M8 — Import from the old app
 - **Build:** export from the 1C app; `mymoney_cli import` command; level-3 categories merged
@@ -708,7 +711,7 @@ settings page (first setting: turning off the rate download on app start — ADR
 | D30 | Refunds | M7c | ☑ refund type, optionally linked to an expense (same currency, its category), counted on its own date; an expense with refunds is not deleted — [ADR-0022](adr/0022-refunds.md) |
 | D31 | People, debts, joint expenses | M7d | ☑ debt accounts per person and currency; a joint expense is an expense with shares on debt accounts, in the one movement table; own money only in the Accounts total — [ADR-0023](adr/0023-people-debts-joint-expenses.md) |
 | D32 | Labels | M7e | ☑ label catalogue, many-to-many with operations; recent labels as chips, nothing pre-filled; archive, delete only unused; filter by one label — [ADR-0024](adr/0024-labels.md) |
-| D33 | Income/expense report | M7f | ☐ |
+| D33 | Income/expense report | M7f | ☑ a Report tab; per currency, one at a time; month, year or range; filters on operations (your share also with an account filter); one SQL `GROUP BY` — [ADR-0025](adr/0025-income-expense-report.md) |
 
 ### Open decisions
 
@@ -729,9 +732,6 @@ accounts (D31). Already decided: level-3 categories are merged into their parent
 **D19 — UI language (later).** The UI is English with every string in `qsTr()` (ADR-0016).
 Open: when to add the Russian translation (Qt Linguist), and how the core's English error
 messages get translated texts.
-
-**D33 — Income/expense report (M7f).** Per currency, by category tree (ADR-0004); details
-when M7f starts.
 
 ---
 
