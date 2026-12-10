@@ -66,5 +66,13 @@ TEST(ParseArgumentsTest, KeepsARepeatedOptionInOrder) {
             (Options{{"share", "Anna=30"}, {"share", "Boris=20"}}));
 }
 
+TEST(ParseArgumentsTest, AllIsAFlagToo) {
+  const auto parsed = Parse({"labels", "--all"});
+
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  EXPECT_EQ(parsed->positionals, (std::vector<std::string_view>{"labels"}));
+  EXPECT_EQ(parsed->options, (Options{{"all", ""}}));
+}
+
 }  // namespace
 }  // namespace mymoney::cli

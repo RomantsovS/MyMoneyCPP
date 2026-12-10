@@ -1,5 +1,7 @@
 #include "cli/arguments.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <format>
 #include <iterator>
@@ -13,7 +15,8 @@ namespace mymoney::cli {
 namespace {
 
 constexpr std::string_view kOptionPrefix = "--";
-constexpr std::string_view kHelpFlag = "help";
+// The options that take no value: --help, and --all of 'labels' (ADR-0024).
+constexpr std::array<std::string_view, 2> kFlags{"help", "all"};
 
 }  // namespace
 
@@ -39,7 +42,7 @@ core::Result<ParsedArguments> ParseArguments(
         equals != std::string_view::npos) {
       value = name.substr(equals + 1);
       name = name.substr(0, equals);
-    } else if (name != kHelpFlag) {
+    } else if (!std::ranges::contains(kFlags, name)) {
       if (std::next(it) == arguments.end()) {
         return core::MakeError(core::ErrorCode::kInvalidArgument,
                                std::format("option --{} needs a value", name));

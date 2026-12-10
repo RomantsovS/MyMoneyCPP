@@ -14,6 +14,7 @@ add_library(mymoney_cli_lib STATIC
   commands/command_helpers.cpp
   commands/command_helpers.h
   commands/commands.h
+  commands/label_commands.cpp
   commands/operation_commands.cpp
   commands/people_commands.cpp
   commands/rate_commands.cpp

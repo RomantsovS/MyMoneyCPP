@@ -786,5 +786,111 @@ TEST(TextTableTest, LeavesOutColumnsThatAreEmptyInEveryRow) {
   EXPECT_EQ(table.Render(), "a   x\nbb\n");
 }
 
+// --- Labels (ADR-0024)
+
+class CliLabelsTest : public CliTest {
+ protected:
+  CliLabelsTest() {
+    AddExampleData();
+    // No below-zero warnings: the accounts start empty.
+    Ok({"account", "set", "Card EUR", "--below-zero", "allowed"});
+    Ok({"account", "set", "Cash EUR", "--below-zero", "allowed"});
+  }
+};
+
+TEST_F(CliLabelsTest, ManagesTheLabelCatalogue) {
+  EXPECT_EQ(Ok({"labels"}), "No labels yet. Add one with 'label add'.\n");
+  EXPECT_EQ(Ok({"label", "add", " Rome 2027 "}), "Added label 'Rome 2027'.\n");
+  EXPECT_EQ(Ok({"label", "add", "Trip"}), "Added label 'Trip'.\n");
+  EXPECT_EQ(Ok({"label", "rename", "Rome 2027", "Roma"}),
+            "Renamed label 'Rome 2027' to 'Roma'.\n");
+  Ok({"expense", "Card EUR", "Restaurants", "10", "--label", "Roma"});
+
+  EXPECT_EQ(Ok({"labels"}),
+            "Roma  1  operation\n"
+            "Trip  0  operations\n");
+  EXPECT_EQ(Ok({"label", "archive", "Trip"}),
+            "Archived label 'Trip': its operations keep it, new ones cannot "
+            "get it.\n");
+  EXPECT_EQ(Ok({"labels"}), "Roma  1  operation\n");
+  EXPECT_EQ(Ok({"labels", "--all"}),
+            "Roma  1  operation\n"
+            "Trip  0  operations  archived\n");
+  EXPECT_EQ(Error({"label", "delete", "Roma"}),
+            "error: label 'Roma' is used by 1 operation; archive it instead\n");
+  EXPECT_EQ(Ok({"label", "delete", "Trip"}), "Deleted label 'Trip'.\n");
+  EXPECT_EQ(Error({"label", "add", "Roma"}),
+            "error: label 'Roma' already exists\n");
+}
+
+TEST_F(CliLabelsTest, OperationsOfATripAreFoundByTheirLabel) {
+  Ok({"label", "add", "Rome"});
+  Ok({"label", "add", "Trip"});
+  EXPECT_EQ(Ok({"expense", "Card EUR", "Restaurants", "12,5", "--date",
+                "2026-08-03", "--label", "Trip", "--label", "Rome"}),
+            "Added expense #1: 12.50 EUR from 'Card EUR' (Restaurants) on "
+            "2026-08-03 [Rome, Trip].\n");
+  EXPECT_EQ(Ok({"transfer", "Card EUR", "Cash EUR", "50", "--date",
+                "2026-08-04", "--label", "Rome"}),
+            "Added transfer #2: 50.00 EUR from 'Card EUR' to 'Cash EUR' on "
+            "2026-08-04 [Rome].\n");
+  Ok({"income", "Card EUR", "Зарплата", "100", "--date", "2026-08-05"});
+  // A refund of an expense starts with the expense's labels.
+  EXPECT_EQ(Ok({"refund", "--of", "1", "2", "--date", "2026-08-06"}),
+            "Added refund #4 of expense #1: 2.00 EUR to 'Card EUR' "
+            "(Restaurants) on 2026-08-06 [Rome, Trip].\n");
+
+  EXPECT_EQ(Ok({"journal", "--label", "Rome"}),
+            "#1  2026-08-03  expense   Card EUR             Restaurants  "
+            "-12.50 EUR  refunded 2.00 of 12.50 [Rome, Trip]\n"
+            "#2  2026-08-04  transfer  Card EUR → Cash EUR                "
+            "50.00 EUR  [Rome]\n"
+            "#4  2026-08-06  refund    Card EUR             Restaurants   "
+            "+2.00 EUR  refund of #1 [Rome, Trip]\n");
+  // Combined with the other filters.
+  EXPECT_EQ(Ok({"journal", "--label", "Trip", "--account", "Cash EUR"}),
+            "No operations.\n");
+}
+
+TEST_F(CliLabelsTest, ARefundDoesNotInheritAnArchivedLabel) {
+  Ok({"label", "add", "Rome"});
+  Ok({"label", "add", "Trip"});
+  Ok({
+      "expense",
+      "Card EUR",
+      "Restaurants",
+      "30",
+      "--label",
+      "Rome",
+      "--label",
+      "Trip",
+  });
+  Ok({"label", "archive", "Trip"});
+
+  EXPECT_EQ(Ok({"refund", "--of", "1", "5"}),
+            "Added refund #2 of expense #1: 5.00 EUR to 'Card EUR' "
+            "(Restaurants) on 2026-10-18 [Rome].\n");
+}
+
+TEST_F(CliLabelsTest, LabelErrorsSayWhy) {
+  Ok({"label", "add", "Rome"});
+  Ok({"label", "add", "Old"});
+  Ok({"label", "archive", "Old"});
+
+  // The CLI never creates a label: a typo is an error.
+  EXPECT_EQ(
+      Error({"expense", "Card EUR", "Restaurants", "10", "--label", "Rmoe"}),
+      "error: no label 'Rmoe'; add it with 'label add'\n");
+  EXPECT_EQ(
+      Error({"expense", "Card EUR", "Restaurants", "10", "--label", "Old"}),
+      "error: label 'Old' is archived; restore it to use it again\n");
+  EXPECT_EQ(Error({"journal", "--label", "Rmoe"}),
+            "error: no label named 'Rmoe'\n");
+  EXPECT_EQ(Error({"label", "rename", "Rmoe", "Rome"}),
+            "error: no label named 'Rmoe'\n");
+  // Nothing was saved.
+  EXPECT_EQ(Ok({"journal"}), "No operations.\n");
+}
+
 }  // namespace
 }  // namespace mymoney::cli

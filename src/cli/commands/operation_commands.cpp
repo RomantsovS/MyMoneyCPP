@@ -26,6 +26,7 @@
 #include "core/currency_code.h"
 #include "core/date_text.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/person.h"
@@ -82,19 +83,77 @@ core::Result<std::string> RefundWarningText(
       });
 }
 
-// What PostAndWarn saved: the new operation's id and the warning lines.
+// What PostAndWarn saved: the new operation's id, " [Rome, Trip]" for its
+// labels (or ""), and the warning lines.
 struct Posted {
   core::OperationId id;
+  std::string labels;
   std::string warnings;
 };
 
-// Saves `draft` and returns its id with one warning line for each account it
-// takes below zero (ADR-0021) and for an expense whose refunds it makes
-// larger than the expense (ADR-0022). The checks run first, against the data
-// without the draft; a warning does not stop the save, so scripts and the
-// import go on.
-core::Result<Posted> PostAndWarn(const Context& context, MoneyText& money,
-                                 const core::OperationDraft& draft) {
+// A draft with its labels, and how the "Added" line names them.
+struct Labeled {
+  core::OperationDraft draft;
+  std::string text;  // " [Rome, Trip]" or ""
+};
+
+// `draft` with the labels in `inherited` (a refund's expense's, ADR-0024)
+// and those given with --label.
+core::Result<Labeled> WithLabels(const Context& context,
+                                 const CommandCall& call,
+                                 const core::OperationDraft& draft,
+                                 const std::vector<core::LabelId>& inherited) {
+  const core::Result<std::vector<core::Label>> given =
+      LabelOptions(context, call);
+  if (!given) {
+    return std::unexpected(given.error());
+  }
+  std::vector<core::LabelId> ids;
+  // A new operation gets no archived label (ADR-0024): a refund does not
+  // inherit one.
+  for (const core::LabelId id : inherited) {
+    const core::Result<core::Label> label = context.labels->Get(id);
+    if (!label) {
+      return std::unexpected(label.error());
+    }
+    if (!label->archived) {
+      ids.push_back(id);
+    }
+  }
+  for (const core::Label& label : *given) {
+    ids.push_back(label.id);
+  }
+  Labeled labeled{.draft = draft, .text = {}};
+  labeled.draft.SetLabels(std::move(ids));
+  std::vector<std::string> names;
+  for (const core::LabelId id : labeled.draft.labels()) {
+    const core::Result<core::Label> label = context.labels->Get(id);
+    if (!label) {
+      return std::unexpected(label.error());
+    }
+    names.push_back(label->name);
+  }
+  if (!names.empty()) {
+    labeled.text = " " + LabelsText(std::move(names));
+  }
+  return labeled;
+}
+
+// Saves `unlabeled` with its labels (WithLabels) and returns its id with one
+// warning line for each account it takes below zero (ADR-0021) and for an
+// expense whose refunds it makes larger than the expense (ADR-0022). The
+// checks run first, against the data without the draft; a warning does not
+// stop the save, so scripts and the import go on.
+core::Result<Posted> PostAndWarn(
+    const Context& context, const CommandCall& call, MoneyText& money,
+    const core::OperationDraft& unlabeled,
+    const std::vector<core::LabelId>& inherited_labels = {}) {
+  const core::Result<Labeled> labeled =
+      WithLabels(context, call, unlabeled, inherited_labels);
+  if (!labeled) {
+    return std::unexpected(labeled.error());
+  }
+  const core::OperationDraft& draft = labeled->draft;
   const core::Result<std::vector<core::BalanceWarning>> warnings =
       context.balance_service->CheckDraft(draft);
   if (!warnings) {
@@ -128,7 +187,11 @@ core::Result<Posted> PostAndWarn(const Context& context, MoneyText& money,
     }
     text += *line;
   }
-  return Posted{.id = posted->id, .warnings = std::move(text)};
+  return Posted{
+      .id = posted->id,
+      .labels = labeled->text,
+      .warnings = std::move(text),
+  };
 }
 
 core::Result<core::OperationDraft> SingleMovementDraft(
@@ -287,16 +350,16 @@ core::Result<std::string> AddSingleMovement(Context& context,
   if (!note) {
     return std::unexpected(note.error());
   }
-  return PostAndWarn(context, money, *draft)
+  return PostAndWarn(context, call, money, *draft)
       .and_then([&](const Posted& posted) {
         return money.Format(*amount).transform(
             [&](const std::string& amount_text) {
-              return std::format("Added {} #{}: {} {} '{}' ({}) on {}{}.\n",
-                                 OperationTypeName(type), posted.id.value(),
-                                 amount_text, expense ? "from" : "to",
-                                 account->name, category->name,
-                                 core::FormatDate(*date),
-                                 note->empty() ? "" : "; " + *note) +
+              return std::format(
+                         "Added {} #{}: {} {} '{}' ({}) on {}{}{}.\n",
+                         OperationTypeName(type), posted.id.value(),
+                         amount_text, expense ? "from" : "to", account->name,
+                         category->name, core::FormatDate(*date),
+                         note->empty() ? "" : "; " + *note, posted.labels) +
                      posted.warnings;
             });
       });
@@ -407,17 +470,19 @@ core::Result<std::string> AddLinkedRefund(Context& context,
              *date, account->id, category->id, *amount,
              std::string(call.Option("comment").value_or("")), expense->id)
       .and_then([&](const core::OperationDraft& valid) {
-        return PostAndWarn(context, money, valid);
+        // Its labels start as the expense's (ADR-0024).
+        return PostAndWarn(context, call, money, valid,
+                           expense->draft.labels());
       })
       .and_then([&](const Posted& posted) {
         return money.Format(*amount).transform(
             [&](const std::string& amount_text) {
               return std::format(
                          "Added refund #{} of expense #{}: {} to '{}' ({}) "
-                         "on {}.\n",
+                         "on {}{}.\n",
                          posted.id.value(), expense->id.value(), amount_text,
-                         account->name, category->name,
-                         core::FormatDate(*date)) +
+                         account->name, category->name, core::FormatDate(*date),
+                         posted.labels) +
                      posted.warnings;
             });
       });
@@ -600,7 +665,7 @@ core::Result<std::string> Transfer(Context& context, const CommandCall& call) {
              *date, from->id, *amount_out, to->id, *amount_in,
              std::string(call.Option("comment").value_or("")))
       .and_then([&](const core::OperationDraft& valid) {
-        return PostAndWarn(context, money, valid);
+        return PostAndWarn(context, call, money, valid);
       })
       .and_then([&](const Posted& posted) -> core::Result<std::string> {
         const core::Result<std::string> out_text = money.Format(*amount_out);
@@ -617,9 +682,10 @@ core::Result<std::string> Transfer(Context& context, const CommandCall& call) {
                 ? std::string()
                 : std::format(" ({})", *in_text);
         return std::format(
-                   "Added transfer #{}: {} from '{}' to '{}'{} on {}.\n",
+                   "Added transfer #{}: {} from '{}' to '{}'{} on {}{}.\n",
                    posted.id.value(), *out_text, sides->first.label,
-                   sides->second.label, received, core::FormatDate(*date)) +
+                   sides->second.label, received, core::FormatDate(*date),
+                   posted.labels) +
                posted.warnings;
       });
 }

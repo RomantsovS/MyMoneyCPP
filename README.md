@@ -181,6 +181,22 @@ mymoney-cli journal --account '@Anna'  # everything with Anna, in all currencies
 A joint expense cannot be refunded with `--of`: refund your share without a link and
 settle the debts with transfers. `person archive` needs all of the person's debts at zero.
 
+### Labels
+
+A label marks the operations of one occasion — a trip, a renovation — across categories and
+accounts (ADR-0024). Add it first; the CLI never creates a label from a typo:
+
+```
+mymoney-cli label add "Rome 2027"
+mymoney-cli expense "Card EUR" Restaurants 45 --label "Rome 2027"   # --label may repeat
+mymoney-cli refund --of 12 20          # a refund gets the expense's labels
+mymoney-cli journal --label "Rome 2027"  # what the trip cost
+mymoney-cli labels                     # each label and its number of operations; --all
+```
+
+`label archive` keeps a label on its operations but no new one gets it; `label delete`
+works only for a label no operation has. `label rename` changes it everywhere.
+
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and
 `~/.local/share/MyMoney/mymoney.sqlite` on Linux; `--db FILE` uses another one.

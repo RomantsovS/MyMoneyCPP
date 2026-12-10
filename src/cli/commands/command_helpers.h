@@ -16,6 +16,7 @@
 #include "core/currency.h"
 #include "core/currency_code.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/repositories/currency_repository.h"
@@ -74,6 +75,17 @@ struct PersonRef {
 [[nodiscard]] core::Result<std::string> SharesNote(
     const core::OperationDraft& draft, const AccountNames& names,
     MoneyText& money);
+
+// --- Labels (ADR-0024)
+
+// The labels named with --label (repeatable). An unknown name is an error:
+// the CLI never creates a label by itself, so a typo cannot slip in.
+[[nodiscard]] core::Result<std::vector<core::Label>> LabelOptions(
+    const Context& context, const CommandCall& call);
+
+// "[Paris, Rome]", the names sorted, as the journal and the "Added" lines
+// show labels; "" for none.
+[[nodiscard]] std::string LabelsText(std::vector<std::string> names);
 
 // The date given with --<name>, or `fallback` if the option is missing.
 [[nodiscard]] core::Result<std::chrono::year_month_day> DateOption(

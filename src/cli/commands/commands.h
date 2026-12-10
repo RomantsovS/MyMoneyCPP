@@ -43,6 +43,15 @@ core::Result<std::string> PersonArchive(Context& context,
                                         const CommandCall& call);
 core::Result<std::string> People(Context& context, const CommandCall& call);
 
+core::Result<std::string> LabelAdd(Context& context, const CommandCall& call);
+core::Result<std::string> LabelRename(Context& context,
+                                      const CommandCall& call);
+core::Result<std::string> LabelArchive(Context& context,
+                                       const CommandCall& call);
+core::Result<std::string> LabelDelete(Context& context,
+                                      const CommandCall& call);
+core::Result<std::string> Labels(Context& context, const CommandCall& call);
+
 core::Result<std::string> Expense(Context& context, const CommandCall& call);
 core::Result<std::string> Income(Context& context, const CommandCall& call);
 core::Result<std::string> Transfer(Context& context, const CommandCall& call);

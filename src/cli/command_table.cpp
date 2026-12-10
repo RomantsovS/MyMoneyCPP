@@ -25,8 +25,8 @@ constexpr std::string_view kProgram = "mymoney-cli";
 
 // Accepted by every command: --help shows its usage, --db is used by main.
 constexpr std::array<std::string_view, 2> kGlobalOptions{"help", "db"};
-// The options that may be given more than once (ADR-0023).
-constexpr std::array<std::string_view, 1> kRepeatableOptions{"share"};
+// The options that may be given more than once (ADR-0023, ADR-0024).
+constexpr std::array<std::string_view, 2> kRepeatableOptions{"share", "label"};
 
 constexpr std::array<std::string_view, 0> kNone{};
 constexpr std::array<std::string_view, 1> kDigits{"digits"};
@@ -38,27 +38,27 @@ constexpr std::array<std::string_view, 2> kAccountAddOptions{
 constexpr std::array<std::string_view, 1> kBelowZero{"below-zero"};
 constexpr std::array<std::string_view, 2> kCategoryOptions{"group", "kind"};
 constexpr std::array<std::string_view, 1> kKind{"kind"};
-constexpr std::array<std::string_view, 2> kOperationOptions{"date", "comment"};
-constexpr std::array<std::string_view, 4> kExpenseOptions{
+constexpr std::array<std::string_view, 3> kOperationOptions{
     "date",
     "comment",
-    "share",
-    "split",
+    "label",
 };
-constexpr std::array<std::string_view, 4> kTransferOptions{
-    "date",
-    "comment",
-    "amount-in",
-    "rate",
+constexpr std::array<std::string_view, 5> kExpenseOptions{
+    "date", "comment", "share", "split", "label",
 };
-constexpr std::array<std::string_view, 4> kRefundOptions{
-    "of",
+constexpr std::array<std::string_view, 5> kTransferOptions{
+    "date", "comment", "amount-in", "rate", "label",
+};
+constexpr std::array<std::string_view, 5> kRefundOptions{
+    "of", "account", "date", "comment", "label",
+};
+constexpr std::array<std::string_view, 4> kJournalOptions{
+    "from",
+    "to",
     "account",
-    "date",
-    "comment",
+    "label",
 };
-constexpr std::array<std::string_view, 3> kJournalOptions{"from", "to",
-                                                          "account"};
+constexpr std::array<std::string_view, 1> kAll{"all"};
 constexpr std::array<std::string_view, 2> kBalanceOptions{"date", "in"};
 constexpr std::array<std::string_view, 1> kIn{"in"};
 constexpr std::array<std::string_view, 1> kRates{"rates"};
@@ -70,7 +70,7 @@ constexpr std::array<std::string_view, 3> kRateSetOptions{
 constexpr std::array<std::string_view, 1> kQuote{"quote"};
 
 // clang-format off
-const std::array<CommandSpec, 23> kCommands{{
+const std::array<CommandSpec, 28> kCommands{{
     {.name = "currency add", .usage = "<CODE> --digits N",
      .description = "Add a currency, e.g. EUR with 2 decimal places",
      .min_arguments = 1, .max_arguments = 1,
@@ -156,21 +156,48 @@ const std::array<CommandSpec, 23> kCommands{{
      .min_arguments = 0, .max_arguments = 0,
      .options = kIn, .required_options = kNone,
      .handler = commands::People,},
+    {.name = "label add", .usage = "<name>",
+     .description = "Add a label, e.g. \"Vacation 2026.08\", to mark the operations of an occasion",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::LabelAdd,},
+    {.name = "label rename", .usage = "<name> <new name>",
+     .description = "Rename a label",
+     .min_arguments = 2, .max_arguments = 2,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::LabelRename,},
+    {.name = "label archive", .usage = "<name>",
+     .description = "Archive a label: its operations keep it, new ones cannot get it",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::LabelArchive,},
+    {.name = "label delete", .usage = "<name>",
+     .description = "Delete a label that no operation has",
+     .min_arguments = 1, .max_arguments = 1,
+     .options = kNone, .required_options = kNone,
+     .handler = commands::LabelDelete,},
+    {.name = "labels", .usage = "[--all]",
+     .description = "List the labels with their number of operations (--all: archived ones too)",
+     .min_arguments = 0, .max_arguments = 0,
+     .options = kAll, .required_options = kNone,
+     .handler = commands::Labels,},
     {.name = "expense",
      .usage = "<account> <category> <amount> [--share NAME=AMOUNT ... | --split NAME,NAME...] "
-              "[--date D] [--comment TEXT]",
+              "[--date D] [--comment TEXT] [--label NAME ...]",
      .description = "Record money spent (--share, --split: a bill shared with people, "
                     "who then owe you their part; --split divides it equally)",
      .min_arguments = 3, .max_arguments = 3,
      .options = kExpenseOptions, .required_options = kNone,
      .handler = commands::Expense,},
-    {.name = "income", .usage = "<account> <category> <amount> [--date D] [--comment TEXT]",
+    {.name = "income",
+     .usage = "<account> <category> <amount> [--date D] [--comment TEXT] [--label NAME ...]",
      .description = "Record money received",
      .min_arguments = 3, .max_arguments = 3,
      .options = kOperationOptions, .required_options = kNone,
      .handler = commands::Income},
     {.name = "transfer",
-     .usage = "<from> <to> <amount> [--amount-in AMOUNT | --rate X] [--date D] [--comment TEXT]",
+     .usage = "<from> <to> <amount> [--amount-in AMOUNT | --rate X] [--date D] [--comment TEXT] "
+              "[--label NAME ...]",
      .description = "Move money between accounts (between currencies: the amount received, "
                     "or the rate X: 1 <from currency> = X <to currency>); @NAME or "
                     "@NAME:CODE is a person: lending, borrowing, paying back",
@@ -179,13 +206,14 @@ const std::array<CommandSpec, 23> kCommands{{
      .handler = commands::Transfer},
     {.name = "refund",
      .usage = "(<account> <category> <amount> | --of ID [<amount>] [--account NAME]) "
-              "[--date D] [--comment TEXT]",
+              "[--date D] [--comment TEXT] [--label NAME ...]",
      .description = "Record money back for an expense (--of ID: for expense #ID, by default "
-                    "to its account, the amount not refunded yet)",
+                    "to its account, the amount not refunded yet, with its labels)",
      .min_arguments = 0, .max_arguments = 3,
      .options = kRefundOptions, .required_options = kNone,
      .handler = commands::Refund,},
-    {.name = "journal", .usage = "[--from D] [--to D] [--account NAME|@NAME|@NAME:CODE]",
+    {.name = "journal",
+     .usage = "[--from D] [--to D] [--account NAME|@NAME|@NAME:CODE] [--label NAME]",
      .description = "List operations, oldest first",
      .min_arguments = 0, .max_arguments = 0,
      .options = kJournalOptions, .required_options = kNone,

@@ -23,6 +23,7 @@
 #include "core/currency_code.h"
 #include "core/date_text.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/person.h"
@@ -37,6 +38,7 @@ namespace {
 struct Names {
   AccountNames accounts;  // people's debt accounts too (ADR-0023)
   std::map<core::CategoryId, std::string> categories;
+  std::map<core::LabelId, std::string> labels;  // archived too (ADR-0024)
 };
 
 core::Result<Names> LoadNames(Context& context) {
@@ -46,9 +48,15 @@ core::Result<Names> LoadNames(Context& context) {
         names.accounts = std::move(accounts);
         return context.categories->List();
       })
-      .transform([&](const std::vector<core::Category>& categories) {
+      .and_then([&](const std::vector<core::Category>& categories) {
         for (const core::Category& category : categories) {
           names.categories.emplace(category.id, category.name);
+        }
+        return context.labels->List();
+      })
+      .transform([&](const std::vector<core::Label>& labels) {
+        for (const core::Label& label : labels) {
+          names.labels.emplace(label.id, label.name);
         }
         return std::move(names);
       });
@@ -127,7 +135,7 @@ core::Result<std::string> AmountText(const core::OperationDraft& draft,
 }
 
 // One journal row: #id, date, type, account(s) ("From → To" for a transfer),
-// category, amount, note, comment.
+// category, amount, note (refunds, shares, then the labels), comment.
 core::Result<std::vector<std::string>> JournalRow(
     const core::Operation& operation, const Names& names,
     const RefundedTotals& refunded, MoneyText& money) {
@@ -153,10 +161,18 @@ core::Result<std::vector<std::string>> JournalRow(
   if (!shares) {
     return std::unexpected(shares.error());
   }
+  std::vector<std::string> label_names;
+  for (const core::LabelId id : draft.labels()) {
+    label_names.push_back(names.labels.at(id));
+  }
+  const std::string labels = LabelsText(std::move(label_names));
   return RefundNote(operation, refunded, money)
       .transform([&](std::string note) {
         if (note.empty()) {
           note = *shares;
+        }
+        if (!labels.empty()) {
+          note += note.empty() ? labels : " " + labels;
         }
         return std::vector<std::string>{
             std::format("#{}", operation.id.value()),
@@ -196,6 +212,7 @@ core::Status SetAccountFilter(Context& context, std::string_view text,
 }  // namespace
 
 // journal [--from D] [--to D] [--account NAME|@NAME|@NAME:CODE]
+// [--label NAME]
 core::Result<std::string> Journal(Context& context, const CommandCall& call) {
   core::OperationFilter filter;
   const auto from = OptionalDateOption(call, "from");
@@ -210,6 +227,13 @@ core::Result<std::string> Journal(Context& context, const CommandCall& call) {
         !status) {
       return std::unexpected(std::move(status).error());
     }
+  }
+  if (const std::optional<std::string_view> label = call.Option("label")) {
+    const core::Result<core::Label> found = context.labels->GetByName(*label);
+    if (!found) {
+      return std::unexpected(found.error());
+    }
+    filter.label_id = found->id;
   }
 
   const core::Result<Names> names = LoadNames(context);

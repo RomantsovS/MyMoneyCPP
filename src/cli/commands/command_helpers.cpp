@@ -22,6 +22,7 @@
 #include "core/currency_code.h"
 #include "core/date_text.h"
 #include "core/error.h"
+#include "core/label.h"
 #include "core/money.h"
 #include "core/operation.h"
 #include "core/person.h"
@@ -85,6 +86,36 @@ std::optional<PersonRef> ParsePersonRef(std::string_view text) {
     }
   }
   return PersonRef{.name = text, .currency = std::nullopt};
+}
+
+core::Result<std::vector<core::Label>> LabelOptions(const Context& context,
+                                                    const CommandCall& call) {
+  std::vector<core::Label> labels;
+  for (const std::string_view name : call.OptionValues("label")) {
+    core::Result<core::Label> label = context.labels->GetByName(name);
+    if (!label) {
+      if (label.error().code != core::ErrorCode::kNotFound) {
+        return std::unexpected(std::move(label).error());
+      }
+      return core::MakeError(
+          core::ErrorCode::kNotFound,
+          std::format("no label '{}'; add it with 'label add'", name));
+    }
+    labels.push_back(std::move(*label));
+  }
+  return labels;
+}
+
+std::string LabelsText(std::vector<std::string> names) {
+  if (names.empty()) {
+    return {};
+  }
+  std::ranges::sort(names);
+  std::string text;
+  for (const std::string& name : names) {
+    text += std::format("{}{}", text.empty() ? "[" : ", ", name);
+  }
+  return text + "]";
 }
 
 core::Result<std::string> SharesNote(const core::OperationDraft& draft,
