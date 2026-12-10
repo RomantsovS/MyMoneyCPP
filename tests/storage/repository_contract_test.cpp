@@ -1466,7 +1466,7 @@ TYPED_TEST(RepositoryContractTest, FiltersOperationsByLabel) {
   const Label rome = this->AddLabel("Rome");
   const Label trip = this->AddLabel("Trip");
   auto& operations = this->repos_.operations;
-  const auto add = [&](int day, const std::vector<LabelId>& labels) {
+  const auto add = [&](unsigned day, const std::vector<LabelId>& labels) {
     OperationDraft draft = OperationDraft::Expense(Date(2026, 8, day), card.id,
                                                    food.id, Eur(100), "")
                                .value();
