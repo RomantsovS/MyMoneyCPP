@@ -1,6 +1,6 @@
 # ADR-0024: Labels (M7e)
 
-- **Status:** Accepted · 2026-12-09
+- **Status:** Accepted · 2026-12-09 · amended 2026-12-10 (refunds keep archived labels, see the end)
 - **Plan items:** D32, M7e
 - **Builds on:** ADR-0006 (operations and movements), ADR-0012 (domain model), ADR-0014
   (CLI), ADR-0017 (operation form, recent categories), ADR-0019 (journal), ADR-0022
@@ -118,3 +118,15 @@ an expense's *Refund* button gets the expense's labels.
 - Loading operations costs one more query per `List`.
 - The label catalogue only grows with use; archiving keeps the form's suggestions short,
   and unused labels (e.g. from a failed save) can be deleted.
+
+## Amendment · 2026-12-10 — a refund keeps its expense's archived labels
+
+Found while building the CLI (M7e step 3): a refund of an expense whose label was archived
+since - a returned ticket after the trip's label was archived - could not get that label,
+because a new operation gets no archived label (decision 2). The trip's total would then
+miss the money that came back.
+
+Decided with the user: **a refund linked to an expense (ADR-0022) may have the expense's
+labels even when they are archived.** `OperationService` treats them like the labels the
+stored operation already has: they may stay. Any other archived label is still refused. The
+form's *Refund* button and `refund --of` start with all of the expense's labels.
