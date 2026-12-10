@@ -270,6 +270,25 @@ function Invoke-Scenarios {
     Add-Result 'sub-page: back returns from Categories to Accounts' $ok
     if (-not $ok) { Restart-App }
 
+    # Two pages deep (ADR-0024): the label form (its name field has the
+    # focus) back to Labels, then Labels back to Accounts. Its Save button
+    # tells it from the menu item "New label".
+    Invoke-TapText $MenuGlyph -Top
+    Invoke-TapText 'Labels'
+    $opened = Wait-Ui { param($ui) [bool](Find-Node $ui 'Labels' -Top) }
+    Invoke-TapText $MenuGlyph -Top
+    Invoke-TapText 'New label'
+    $opened = $opened -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'New label' -Top) -and (Find-Node $ui 'Save' -Top) })
+    $left = $opened -and (Exit-Form 'New label')
+    $ok = $left -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'Labels' -Top) }) -and (Test-Resumed)
+    Add-Result 'label form: back returns to Labels' $ok
+    if ($ok) {
+        Send-Back
+        $ok = (Wait-Ui { param($ui) Test-Accounts $ui }) -and (Test-Resumed)
+        Add-Result 'Labels page: back returns to Accounts' $ok
+    }
+    if (-not $ok) { Restart-App }
+
     # The Journal tab: back to Accounts - the page, not only the tab button.
     $opened = Open-Journal
     Send-Back

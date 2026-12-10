@@ -619,14 +619,23 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   M6) — now `×` and "Edit".
 - **Decisions:** D31 — design in [ADR-0023](adr/0023-people-debts-joint-expenses.md).
 
-### M7e — Labels
+### M7e — Labels — ✅ done 2026-12-10
 - **Build:** a label catalogue (add, rename, archive, delete when unused) on a Labels page;
   labels as chips on an operation - picked from suggestions or recent labels, or created by
   typing, nothing pre-filled; a refund gets its expense's labels; filter by one label in
   the journal; `label`, `labels`, `--label` and `journal --label` in the CLI.
 - **Learn:** many-to-many tables, chips input in QML.
 - **Done when:** the operations of a trip are found by their label.
-- **Decisions:** D32 — design in [ADR-0024](adr/0024-labels.md).
+  ✔ On the emulator, all through the app: a 40.00 EUR *Groceries* expense got a new label
+  *Trip* typed in the form (a mistyped chip "Tri", removed before saving, was never created),
+  a 15.00 one got it from the recent-label chip; the journal shows *Trip* under both, the
+  Labels page "Trip · 2 operations", and a tap on it opens the journal filtered to the two
+  expenses (the Salary hidden); the refund of the 40.00 starts with *Trip*. Found on the way:
+  Android pans the window once, when the keyboard opens, so suggestions below the label field
+  were hidden and rows appearing above it pushed it under the keyboard — the suggestions are
+  now above the field, which keeps its place on screen while it has the focus (CLAUDE.md,
+  Gotchas). The back test got two Labels checks and passes on both emulators.
+- **Decisions:** D32 ✔ — design in [ADR-0024](adr/0024-labels.md).
 
 ### M7f — Income/expense report
 - **Build:** income and expenses by category tree, per currency (no conversion — ADR-0004);

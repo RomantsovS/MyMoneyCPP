@@ -158,7 +158,8 @@ class OperationEditor : public QObject {
  public:
   static constexpr int kRecentCategoryCount = 6;
   static constexpr int kRecentLabelCount = 5;
-  static constexpr int kLabelSuggestionCount = 8;
+  // Few enough to fit above the keyboard with the field (OperationForm.qml).
+  static constexpr int kLabelSuggestionCount = 5;
 
   using TodayFunction = std::function<std::chrono::year_month_day()>;
 

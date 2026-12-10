@@ -93,8 +93,12 @@ Page {
     }
 
     Flickable {
+        id: scroller
+
         anchors.fill: parent
-        contentHeight: form.implicitHeight + 32
+        // While the label field has the focus, room to scroll it (see
+        // labelField).
+        contentHeight: form.implicitHeight + 32 + (labelField.activeFocus ? scroller.height : 0)
         clip: true
 
         ColumnLayout {
@@ -352,8 +356,11 @@ Page {
                 onTextEdited: OperationEditor.comment = text
             }
 
-            // The labels (ADR-0024): chips with ×, a field that suggests
-            // labels or creates a new one, and the recent labels.
+            // The labels (ADR-0024): chips with ×, then what can be added -
+            // the recent labels, or while typing the suggestions - and the
+            // field last. Android moves the window only as far as needed to
+            // show the field above the keyboard: anything below the field
+            // would be hidden while typing.
             Flow {
                 visible: OperationEditor.labels.length > 0
                 Layout.fillWidth: true
@@ -378,15 +385,24 @@ Page {
                 }
             }
 
-            TextField {
+            Flow {
+                visible: OperationEditor.labelText.trim() === "" && OperationEditor.recentLabels.length > 0
                 Layout.fillWidth: true
-                placeholderText: qsTr("Add label")
-                // Every letter at once, not a word at the end: the
-                // suggestions follow the typing.
-                inputMethodHints: Qt.ImhNoPredictiveText
-                text: OperationEditor.labelText
-                onTextEdited: OperationEditor.labelText = text
-                onAccepted: OperationEditor.acceptLabelText()
+                spacing: 8
+
+                Repeater {
+                    model: OperationEditor.recentLabels
+
+                    delegate: Button {
+                        // A map {labelId, name} (OperationEditor).
+                        required property var modelData
+
+                        // Like the recent categories.
+                        text: modelData.name
+                        focusPolicy: Qt.NoFocus
+                        onClicked: OperationEditor.addLabel(modelData.labelId)
+                    }
+                }
             }
 
             Repeater {
@@ -416,23 +432,32 @@ Page {
                 text: OperationEditor.labelNote
             }
 
-            Flow {
-                visible: OperationEditor.labelText.trim() === "" && OperationEditor.recentLabels.length > 0
+            TextField {
+                id: labelField
+
+                // The field's last y, to scroll by its moves.
+                property real shownY: 0
+
                 Layout.fillWidth: true
-                spacing: 8
-
-                Repeater {
-                    model: OperationEditor.recentLabels
-
-                    delegate: Button {
-                        // A map {labelId, name} (OperationEditor).
-                        required property var modelData
-
-                        text: modelData.name
-                        flat: true
-                        focusPolicy: Qt.NoFocus
-                        onClicked: OperationEditor.addLabel(modelData.labelId)
-                    }
+                placeholderText: qsTr("Add label")
+                // Every letter at once, not a word at the end: the
+                // suggestions follow the typing.
+                inputMethodHints: Qt.ImhNoPredictiveText
+                text: OperationEditor.labelText
+                onTextEdited: OperationEditor.labelText = text
+                onAccepted: OperationEditor.acceptLabelText()
+                // Android pans the window once, when the keyboard opens, and
+                // does not follow a field that moves: the rows above this one
+                // change while typing, and would push it under the keyboard.
+                // So the form scrolls by each move, and the field stays put.
+                onYChanged: {
+                    if (labelField.activeFocus)
+                        scroller.contentY += labelField.y - labelField.shownY;
+                    labelField.shownY = labelField.y;
+                }
+                onActiveFocusChanged: {
+                    if (!labelField.activeFocus)
+                        scroller.returnToBounds();
                 }
             }
 

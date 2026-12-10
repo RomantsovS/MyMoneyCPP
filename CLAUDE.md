@@ -159,6 +159,10 @@ report 0 warnings too (ADR-0016).
   accepted too, and the focus never stays on the window's root item (`Main.qml`).
 - Android draws the app edge to edge: controls outside the window's content (the footer tab
   bar) must take `SafeArea.margins` as padding themselves.
+- Android pans the window once, when the keyboard opens, just far enough to show the focused
+  field; it does not follow the field afterwards, and the page does not scroll. Anything below
+  the field stays hidden, and a row that appears above it while typing pushes it under the
+  keyboard. The label field in `OperationForm.qml` scrolls the form by its own moves.
 - Android's font (Roboto) has no dingbats: `✕` and `✎` show as empty boxes there, though the
   desktop shows them. Use `×` or a word; `‹ › ⋮ ≈ ⇄ → · …` are fine. Check new symbols on
   the emulator.
