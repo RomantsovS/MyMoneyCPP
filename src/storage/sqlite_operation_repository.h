@@ -51,6 +51,9 @@ class SqliteOperationRepository final : public core::OperationRepository {
   core::Result<std::vector<core::RefundedTotal>> SumRefunds(
       const std::vector<core::OperationId>& expense_ids) override;
 
+  core::Result<std::vector<core::CategorySum>> SumByCategory(
+      const core::OperationFilter& filter) override;
+
  private:
   sqlite::Database* db_;
 };

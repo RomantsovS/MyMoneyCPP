@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -163,6 +164,44 @@ std::string ContainsPattern(std::string_view text) {
   }
   pattern += '%';
   return pattern;
+}
+
+// Which operations `o` match an OperationFilter (ADR-0019, ADR-0025):
+// List() and SumByCategory() share it, so they always agree. Every part is
+// optional: a NULL parameter makes its condition true. A category filter
+// also matches the categories of a group (c.parent_id). Parameters ?1 to ?8,
+// from FilterArguments().
+constexpr std::string_view kFilterWhere =
+    "(?1 IS NULL OR o.date >= ?1) "
+    "AND (?2 IS NULL OR o.date <= ?2) "
+    "AND (?3 IS NULL OR EXISTS (SELECT 1 FROM movement fm "
+    "WHERE fm.operation_id = o.id AND fm.account_id = ?3)) "
+    "AND (?4 IS NULL OR EXISTS (SELECT 1 FROM movement fm "
+    "JOIN category c ON c.id = fm.category_id "
+    "WHERE fm.operation_id = o.id "
+    "AND (c.id = ?4 OR c.parent_id = ?4))) "
+    "AND (?5 IS NULL OR o.comment LIKE ?5 ESCAPE '\\') "
+    "AND (?6 IS NULL OR o.refund_of = ?6) "
+    "AND (?7 IS NULL OR EXISTS (SELECT 1 FROM movement fm "
+    "JOIN account a ON a.id = fm.account_id "
+    "WHERE fm.operation_id = o.id AND a.person_id = ?7)) "
+    "AND (?8 IS NULL OR EXISTS (SELECT 1 FROM operation_label "
+    "l WHERE l.operation_id = o.id AND l.label_id = ?8))";
+
+// The parameters ?1 to ?8 of kFilterWhere.
+auto FilterArguments(const core::OperationFilter& filter) {
+  return std::tuple(
+      filter.from.transform(DateToText), filter.to.transform(DateToText),
+      filter.account_id.transform(
+          [](core::AccountId id) { return id.value(); }),
+      filter.category_id.transform(
+          [](core::CategoryId id) { return id.value(); }),
+      filter.comment_contains.transform(
+          [](const std::string& text) { return ContainsPattern(text); }),
+      filter.refund_of.transform(
+          [](core::OperationId id) { return id.value(); }),
+      filter.person_id.transform([](core::PersonId id) { return id.value(); }),
+      filter.label_id.transform([](core::LabelId id) { return id.value(); }));
 }
 
 // Loads operation `id` without its labels.
@@ -400,50 +439,24 @@ core::Result<core::Operation> SqliteOperationRepository::Get(
 
 core::Result<std::vector<core::Operation>> SqliteOperationRepository::List(
     const core::OperationFilter& filter) {
-  // Step 1: the ids, in the requested order. Every filter part is optional:
-  // a NULL parameter makes its condition true. A category filter also
-  // matches the categories of a group (c.parent_id). LIMIT -1 means no limit.
+  // Step 1: the ids, in the requested order. LIMIT -1 means no limit.
   const std::string_view direction =
       filter.order == core::OperationOrder::kNewestFirst ? "DESC" : "ASC";
-  const core::Result<std::vector<core::OperationId>> ids =
-      internal::QueryAll<core::OperationId>(
-          *db_,
-          std::format(
-              "SELECT o.id FROM operation o "
-              "WHERE (?1 IS NULL OR o.date >= ?1) "
-              "AND (?2 IS NULL OR o.date <= ?2) "
-              "AND (?3 IS NULL OR EXISTS (SELECT 1 FROM movement m "
-              "WHERE m.operation_id = o.id AND m.account_id = ?3)) "
-              "AND (?4 IS NULL OR EXISTS (SELECT 1 FROM movement m "
-              "JOIN category c ON c.id = m.category_id "
-              "WHERE m.operation_id = o.id "
-              "AND (c.id = ?4 OR c.parent_id = ?4))) "
-              "AND (?5 IS NULL OR o.comment LIKE ?5 ESCAPE '\\') "
-              "AND (?7 IS NULL OR o.refund_of = ?7) "
-              "AND (?8 IS NULL OR EXISTS (SELECT 1 FROM movement m "
-              "JOIN account a ON a.id = m.account_id "
-              "WHERE m.operation_id = o.id AND a.person_id = ?8)) "
-              "AND (?9 IS NULL OR EXISTS (SELECT 1 FROM operation_label "
-              "l WHERE l.operation_id = o.id AND l.label_id = ?9)) "
-              "ORDER BY o.date {0}, o.id {0} LIMIT ?6",
-              direction),
-          [](const sqlite::Statement& row) -> core::Result<core::OperationId> {
-            return core::OperationId(row.Column<std::int64_t>(0));
-          },
-          filter.from.transform(DateToText), filter.to.transform(DateToText),
-          filter.account_id.transform(
-              [](core::AccountId id) { return id.value(); }),
-          filter.category_id.transform(
-              [](core::CategoryId id) { return id.value(); }),
-          filter.comment_contains.transform(
-              [](const std::string& text) { return ContainsPattern(text); }),
-          filter.limit.value_or(-1),
-          filter.refund_of.transform(
-              [](core::OperationId id) { return id.value(); }),
-          filter.person_id.transform(
-              [](core::PersonId id) { return id.value(); }),
-          filter.label_id.transform(
-              [](core::LabelId id) { return id.value(); }));
+  const std::string sql = std::format(
+      "SELECT o.id FROM operation o WHERE {0} "
+      "ORDER BY o.date {1}, o.id {1} LIMIT ?9",
+      kFilterWhere, direction);
+  const core::Result<std::vector<core::OperationId>> ids = std::apply(
+      [&](const auto&... arguments) {
+        return internal::QueryAll<core::OperationId>(
+            *db_, sql,
+            [](const sqlite::Statement& row)
+                -> core::Result<core::OperationId> {
+              return core::OperationId(row.Column<std::int64_t>(0));
+            },
+            arguments..., filter.limit.value_or(-1));
+      },
+      FilterArguments(filter));
   if (!ids) {
     return std::unexpected(ids.error());
   }
@@ -611,6 +624,40 @@ SqliteOperationRepository::SumRefunds(
         };
       },
       ids);
+}
+
+core::Result<std::vector<core::CategorySum>>
+SqliteOperationRepository::SumByCategory(const core::OperationFilter& filter) {
+  // The movements of the matching operations that have a category; the
+  // currency is their account's. A joint expense's shares are on debt
+  // accounts with the same category, so they count too (ADR-0025).
+  const std::string sql = std::format(
+      "SELECT m.category_id, ac.currency, SUM(m.amount_minor) "
+      "FROM operation o JOIN movement m ON m.operation_id = o.id "
+      "JOIN account ac ON ac.id = m.account_id "
+      "WHERE m.category_id IS NOT NULL AND {} "
+      "GROUP BY m.category_id, ac.currency "
+      "ORDER BY m.category_id, ac.currency",
+      kFilterWhere);
+  return std::apply(
+      [&](const auto&... arguments) {
+        return internal::QueryAll<core::CategorySum>(
+            *db_, sql,
+            [](const sqlite::Statement& row)
+                -> core::Result<core::CategorySum> {
+              return core::CurrencyCode::Parse(row.Column<std::string>(1))
+                  .transform([&](core::CurrencyCode currency) {
+                    return core::CategorySum{
+                        .category_id =
+                            core::CategoryId(row.Column<std::int64_t>(0)),
+                        .currency = currency,
+                        .minor_units = row.Column<std::int64_t>(2),
+                    };
+                  });
+            },
+            arguments...);
+      },
+      FilterArguments(filter));
 }
 
 }  // namespace mymoney::storage

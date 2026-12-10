@@ -698,6 +698,34 @@ class InMemoryOperationRepository final : public OperationRepository {
     return result;
   }
 
+  Result<std::vector<CategorySum>> SumByCategory(
+      const OperationFilter& filter) override {
+    // The operations List() would return, in any order.
+    OperationFilter all = filter;
+    all.limit = std::nullopt;
+    const Result<std::vector<Operation>> operations = List(all);
+    if (!operations) {
+      return std::unexpected(operations.error());
+    }
+    // Ordered by category id, then currency code, like the SQL.
+    std::map<std::pair<CategoryId, CurrencyCode>, std::int64_t> totals;
+    for (const Operation& operation : *operations) {
+      for (const Movement& movement : operation.draft.movements()) {
+        if (movement.category_id.has_value()) {
+          totals[{*movement.category_id, movement.amount.currency()}] +=
+              movement.amount.minor_units();
+        }
+      }
+    }
+    std::vector<CategorySum> result;
+    for (const auto& [key, minor_units] : totals) {
+      result.push_back({.category_id = key.first,
+                        .currency = key.second,
+                        .minor_units = minor_units});
+    }
+    return result;
+  }
+
   // Fake-only: how many operations are stored.
   [[nodiscard]] std::size_t size() const { return operations_.size(); }
 

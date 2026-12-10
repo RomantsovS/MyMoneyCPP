@@ -132,8 +132,58 @@ class RepositoryContractTest : public ::testing::Test {
     return card;
   }
 
+  // For the report sums (ADR-0025): expenses in Food > Groceries (30 Nov
+  // 1.00, 1 Dec 2.00 with Trip), Food > Cafe (2 Dec 4.00 from Cash, Trip)
+  // and Rent (3 Dec 8.00), all on Card unless said otherwise.
+  struct FilterExamples {
+    Account card;
+    Account cash;
+    Category food;
+    Category groceries;
+    Category cafe;
+    Category rent;
+    Label trip;
+  };
+
+  FilterExamples AddFilterExamples() {
+    const Category food = AddGroup("Food", CategoryKind::kExpense);
+    FilterExamples examples{
+        .card = AddAccount("Card"),
+        .cash = AddAccount("Cash"),
+        .food = food,
+        .groceries = AddCategory("Groceries", CategoryKind::kExpense, food.id),
+        .cafe = AddCategory("Cafe", CategoryKind::kExpense, food.id),
+        .rent = AddCategory("Rent", CategoryKind::kExpense),
+        .trip = AddLabel("Trip"),
+    };
+    const auto add = [&](const Result<OperationDraft>& draft,
+                         std::vector<LabelId> labels) {
+      OperationDraft labelled = draft.value();
+      labelled.SetLabels(std::move(labels));
+      EXPECT_TRUE(repos_.operations.Add(labelled).has_value());
+    };
+    add(OperationDraft::Expense(Date(2026, 11, 30), examples.card.id,
+                                examples.groceries.id, Eur(100), ""),
+        {});
+    add(OperationDraft::Expense(Date(2026, 12, 1), examples.card.id,
+                                examples.groceries.id, Eur(200), ""),
+        {examples.trip.id});
+    add(OperationDraft::Expense(Date(2026, 12, 2), examples.cash.id,
+                                examples.cafe.id, Eur(400), ""),
+        {examples.trip.id});
+    add(OperationDraft::Expense(Date(2026, 12, 3), examples.card.id,
+                                examples.rent.id, Eur(800), ""),
+        {});
+    return examples;
+  }
+
   Repositories repos_;
 };
+
+// A report row in EUR.
+CategorySum EurSum(CategoryId id, std::int64_t minor_units) {
+  return {.category_id = id, .currency = kEur, .minor_units = minor_units};
+}
 
 // Readable test names: RepositoryContractTest/InMemory.*, .../Sqlite.*
 class ImplementationNames {
@@ -1152,6 +1202,157 @@ TYPED_TEST(RepositoryContractTest,
   EXPECT_EQ(this->repos_.operations.FindLowestBalance(
                 cash.id, Date(2026, 10, 1), std::nullopt),
             (LowestBalance{.date = Date(2026, 10, 1), .minor_units = 0}));
+}
+
+// --- Income/expense report sums (ADR-0025)
+// ----------------------------------------------
+
+// One row per category and currency, ordered by category id and currency
+// code, with the movements' signs; transfers have no category.
+TYPED_TEST(RepositoryContractTest, SumsMovementsPerCategoryAndCurrency) {
+  auto& operations = this->repos_.operations;
+  const Account card = this->AddAccount("Card");
+  const Account cash = this->AddAccount("Cash");
+  const Account dollars = this->AddAccount("Dollars", kUsd);
+  const Category food = this->AddGroup("Food", CategoryKind::kExpense);
+  const Category groceries =
+      this->AddCategory("Groceries", CategoryKind::kExpense, food.id);
+  const Category salary = this->AddCategory("Salary", CategoryKind::kIncome);
+  const auto add = [&](const Result<OperationDraft>& draft) {
+    ASSERT_TRUE(operations.Add(draft.value()).has_value());
+  };
+  add(OperationDraft::Income(Date(2026, 12, 1), card.id, salary.id, Eur(200000),
+                             ""));
+  add(OperationDraft::Expense(Date(2026, 12, 2), dollars.id, groceries.id,
+                              Usd(700), ""));
+  add(OperationDraft::Expense(Date(2026, 12, 3), card.id, groceries.id,
+                              Eur(1250), ""));
+  add(OperationDraft::Expense(Date(2026, 12, 4), cash.id, groceries.id,
+                              Eur(400), ""));
+  add(OperationDraft::Transfer(Date(2026, 12, 5), card.id, Eur(5000), cash.id,
+                               Eur(5000), ""));
+
+  EXPECT_EQ(
+      operations.SumByCategory({}),
+      (std::vector<CategorySum>{
+          {.category_id = groceries.id, .currency = kEur, .minor_units = -1650},
+          {.category_id = groceries.id, .currency = kUsd, .minor_units = -700},
+          {.category_id = salary.id, .currency = kEur, .minor_units = 200000},
+      }));
+}
+
+TYPED_TEST(RepositoryContractTest, SumsNothingWithoutOperations) {
+  this->AddAccount("Card");
+  EXPECT_EQ(this->repos_.operations.SumByCategory({}),
+            std::vector<CategorySum>{});
+}
+
+// The shares carry the expense's category: the sum is minus your share,
+// also when an account filter picks the operation (on operations, not
+// movements).
+TYPED_TEST(RepositoryContractTest, JointExpenseSumsToYourShare) {
+  auto& operations = this->repos_.operations;
+  const Account card = this->AddAccount("Card");
+  const Category food = this->AddCategory("Food", CategoryKind::kExpense);
+  const Account anna_eur =
+      this->repos_.accounts.AddDebtAccount(this->AddPerson("Anna").id, kEur)
+          .value();
+  const Account boris_eur =
+      this->repos_.accounts.AddDebtAccount(this->AddPerson("Boris").id, kEur)
+          .value();
+  ASSERT_TRUE(
+      operations
+          .Add(OperationDraft::Expense(
+                   Date(2026, 12, 9), card.id, food.id, Eur(9000), "",
+                   {
+                       {.account_id = anna_eur.id, .amount = Eur(3000)},
+                       {.account_id = boris_eur.id, .amount = Eur(3000)},
+                   })
+                   .value())
+          .has_value());
+  const std::vector<CategorySum> your_share = {
+      {.category_id = food.id, .currency = kEur, .minor_units = -3000},
+  };
+
+  EXPECT_EQ(operations.SumByCategory({}), your_share);
+  EXPECT_EQ(operations.SumByCategory({.account_id = card.id}), your_share);
+  EXPECT_EQ(operations.SumByCategory({.account_id = anna_eur.id}), your_share);
+}
+
+// A refund counts on its own date (cash basis): in a later month its
+// category can sum to more than zero.
+TYPED_TEST(RepositoryContractTest, RefundCountsOnItsOwnDate) {
+  auto& operations = this->repos_.operations;
+  const Account card = this->AddAccount("Card");
+  const Category travel = this->AddCategory("Travel", CategoryKind::kExpense);
+  const Operation ticket =
+      operations
+          .Add(OperationDraft::Expense(Date(2026, 10, 20), card.id, travel.id,
+                                       Eur(8000), "")
+                   .value())
+          .value();
+  ASSERT_TRUE(
+      operations
+          .Add(OperationDraft::Refund(Date(2026, 11, 2), card.id, travel.id,
+                                      Eur(5000), "", ticket.id)
+                   .value())
+          .has_value());
+
+  EXPECT_EQ(
+      operations.SumByCategory(
+          {.from = Date(2026, 10, 1), .to = Date(2026, 10, 31)}),
+      (std::vector<CategorySum>{
+          {.category_id = travel.id, .currency = kEur, .minor_units = -8000},
+      }));
+  EXPECT_EQ(
+      operations.SumByCategory(
+          {.from = Date(2026, 11, 1), .to = Date(2026, 11, 30)}),
+      (std::vector<CategorySum>{
+          {.category_id = travel.id, .currency = kEur, .minor_units = 5000},
+      }));
+  EXPECT_EQ(
+      operations.SumByCategory({}),
+      (std::vector<CategorySum>{
+          {.category_id = travel.id, .currency = kEur, .minor_units = -3000},
+      }));
+}
+
+// The journal's filters pick the operations: period and account; the limit
+// does not apply.
+TYPED_TEST(RepositoryContractTest, SumsThePeriodAndAccountTheFilterPicks) {
+  const auto examples = this->AddFilterExamples();
+  auto& operations = this->repos_.operations;
+
+  EXPECT_EQ(operations.SumByCategory({.from = Date(2026, 12, 1), .limit = 1}),
+            (std::vector<CategorySum>{
+                EurSum(examples.groceries.id, -200),
+                EurSum(examples.cafe.id, -400),
+                EurSum(examples.rent.id, -800),
+            }));
+  EXPECT_EQ(operations.SumByCategory({.to = Date(2026, 11, 30)}),
+            (std::vector<CategorySum>{EurSum(examples.groceries.id, -100)}));
+  EXPECT_EQ(operations.SumByCategory({.account_id = examples.cash.id}),
+            (std::vector<CategorySum>{EurSum(examples.cafe.id, -400)}));
+}
+
+// The journal's filters pick the operations: category (a group: its
+// categories) and label.
+TYPED_TEST(RepositoryContractTest, SumsTheCategoryAndLabelTheFilterPicks) {
+  const auto examples = this->AddFilterExamples();
+  auto& operations = this->repos_.operations;
+
+  EXPECT_EQ(operations.SumByCategory({.category_id = examples.food.id}),
+            (std::vector<CategorySum>{
+                EurSum(examples.groceries.id, -300),
+                EurSum(examples.cafe.id, -400),
+            }));
+  EXPECT_EQ(operations.SumByCategory({.category_id = examples.rent.id}),
+            (std::vector<CategorySum>{EurSum(examples.rent.id, -800)}));
+  EXPECT_EQ(operations.SumByCategory({.label_id = examples.trip.id}),
+            (std::vector<CategorySum>{
+                EurSum(examples.groceries.id, -200),
+                EurSum(examples.cafe.id, -400),
+            }));
 }
 
 // --- Exchange rates

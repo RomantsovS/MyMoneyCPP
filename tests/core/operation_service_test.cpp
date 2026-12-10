@@ -259,6 +259,8 @@ class MockOperationRepository : public OperationRepository {
               (override));
   MOCK_METHOD(Result<std::vector<RefundedTotal>>, SumRefunds,
               (const std::vector<OperationId>& expense_ids), (override));
+  MOCK_METHOD(Result<std::vector<CategorySum>>, SumByCategory,
+              (const OperationFilter& filter), (override));
 };
 
 // --- Refunds (ADR-0022)

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "core/currency_code.h"
 #include "core/error.h"
 #include "core/operation.h"
 #include "core/strong_id.h"
@@ -58,6 +59,16 @@ struct RefundedTotal {
   std::int64_t minor_units;
 
   friend bool operator==(const RefundedTotal&, const RefundedTotal&) = default;
+};
+
+// The movements of one category in one currency added up (ADR-0025), in
+// minor units of that currency: a row of the income/expense report.
+struct CategorySum {
+  CategoryId category_id;
+  CurrencyCode currency;
+  std::int64_t minor_units;
+
+  friend bool operator==(const CategorySum&, const CategorySum&) = default;
 };
 
 // Storage of operations and their movements. Implemented with SQLite in M2.
@@ -130,6 +141,16 @@ class OperationRepository {
   // whole journal page (ADR-0022).
   [[nodiscard]] virtual Result<std::vector<RefundedTotal>> SumRefunds(
       const std::vector<OperationId>& expense_ids) = 0;
+
+  // For the operations matching `filter` - the same ones List() returns -
+  // the sums of their movements that have a category, one row per category
+  // and currency (the currency of the movement's account), ordered by
+  // category id, then currency code. `filter.order` and `filter.limit` do
+  // not apply. The signs are the movements': an expense is negative, a
+  // refund or an income positive, and a joint expense sums to minus your
+  // share (ADR-0025). One SQL GROUP BY; the movements are never loaded.
+  [[nodiscard]] virtual Result<std::vector<CategorySum>> SumByCategory(
+      const OperationFilter& filter) = 0;
 };
 
 }  // namespace mymoney::core
