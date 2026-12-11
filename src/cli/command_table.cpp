@@ -58,6 +58,9 @@ constexpr std::array<std::string_view, 4> kJournalOptions{
     "account",
     "label",
 };
+constexpr std::array<std::string_view, 6> kReportOptions{
+    "from", "to", "account", "category", "label", "currency",
+};
 constexpr std::array<std::string_view, 1> kAll{"all"};
 constexpr std::array<std::string_view, 2> kBalanceOptions{"date", "in"};
 constexpr std::array<std::string_view, 1> kIn{"in"};
@@ -70,7 +73,7 @@ constexpr std::array<std::string_view, 3> kRateSetOptions{
 constexpr std::array<std::string_view, 1> kQuote{"quote"};
 
 // clang-format off
-const std::array<CommandSpec, 28> kCommands{{
+const std::array<CommandSpec, 29> kCommands{{
     {.name = "currency add", .usage = "<CODE> --digits N",
      .description = "Add a currency, e.g. EUR with 2 decimal places",
      .min_arguments = 1, .max_arguments = 1,
@@ -218,6 +221,12 @@ const std::array<CommandSpec, 28> kCommands{{
      .min_arguments = 0, .max_arguments = 0,
      .options = kJournalOptions, .required_options = kNone,
      .handler = commands::Journal},
+    {.name = "report",
+     .usage = "[--from D] [--to D] [--account NAME|@NAME|@NAME:CODE] [--category NAME] [--label NAME] [--currency CODE]",
+     .description = "Income and expenses by category, per currency (default: this month)",
+     .min_arguments = 0, .max_arguments = 0,
+     .options = kReportOptions, .required_options = kNone,
+     .handler = commands::Report,},
     {.name = "balance", .usage = "[<account>] [--date D] [--in CODE]",
      .description = "Show balances (at the end of day D, default: now; --in: also the total converted)",
      .min_arguments = 0, .max_arguments = 1,

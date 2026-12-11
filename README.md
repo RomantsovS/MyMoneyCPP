@@ -17,9 +17,9 @@ account goes below zero or an expense's refunds exceed it, and browses, filters,
 deletes operations in the journal. A People tab shows what each person owes you or you owe
 them; lending and paying back are transfers to and from a person, and an expense can be
 split with people. Labels such as a trip mark operations across categories and accounts;
-the journal filters by one. 540 unit tests (435 without Qt), plus an adb smoke test of the
-Android back navigation (`tools/android-back-test.ps1`). Next: the income/expense report
-(M7f).
+the journal filters by one. The CLI shows income and expenses by category for a period
+(the app's Report tab is in progress, M7f). 561 unit tests (456 without Qt), plus an adb
+smoke test of the Android back navigation (`tools/android-back-test.ps1`).
 
 ## Project layout
 
@@ -198,6 +198,33 @@ mymoney-cli labels                     # each label and its number of operations
 
 `label archive` keeps a label on its operations but no new one gets it; `label delete`
 works only for a label no operation has. `label rename` changes it everywhere.
+
+### Income and expenses
+
+`report` adds up a period's income and expenses by category, one currency at a time
+(ADR-0025). Without dates it shows the current month:
+
+```
+mymoney-cli report --from 2026-10-01 --to 2026-10-31
+```
+```
+2026-10-01 – 2026-10-31
+
+EUR
+Expenses           447.90
+  Food             398.90
+    Groceries      312.40
+    Restaurants     86.50
+  Transport         49.00
+Income            3000.00
+  Salary          3000.00
+Net              +2552.10
+```
+
+Transfers are not income or expenses; a refund lowers its category in the month it came back.
+A joint expense counts only your share. `--account`, `--category` (or a group), `--label`
+and `--currency` narrow it down, e.g. `report --label "Rome 2027"` for what a trip cost by
+category.
 
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and

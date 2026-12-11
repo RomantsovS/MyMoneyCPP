@@ -58,6 +58,7 @@ core::Result<std::string> Transfer(Context& context, const CommandCall& call);
 core::Result<std::string> Refund(Context& context, const CommandCall& call);
 
 core::Result<std::string> Journal(Context& context, const CommandCall& call);
+core::Result<std::string> Report(Context& context, const CommandCall& call);
 core::Result<std::string> Balance(Context& context, const CommandCall& call);
 
 }  // namespace mymoney::cli::commands

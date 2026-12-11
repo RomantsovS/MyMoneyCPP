@@ -110,6 +110,94 @@ TEST_F(CliTest, JournalFiltersByPeriodAndAccount) {
   EXPECT_EQ(Ok({"journal", "--to", "2026-01-01"}), "No operations.\n");
 }
 
+// The report (ADR-0025): this month by default; per currency, groups with
+// their categories, largest first; transfers do not count.
+TEST_F(CliTest, ReportShowsThisMonthByCategory) {
+  AddExampleData();
+  Ok({"income", "Card EUR", "Зарплата", "3000", "--date", "2026-10-01"});
+  Ok({"expense", "Card EUR", "Groceries", "30", "--date", "2026-10-02"});
+  Ok({"expense", "Cash EUR", "Groceries", "25", "--date", "2026-10-03"});
+  Ok({"expense", "Card EUR", "Restaurants", "40", "--date", "2026-10-04"});
+  Ok({"transfer", "Card EUR", "Cash EUR", "100", "--date", "2026-10-05"});
+  Ok({"expense", "Card EUR", "Groceries", "20", "--date", "2026-09-30"});
+
+  EXPECT_EQ(Ok({"report"}),
+            "2026-10-01 – 2026-10-31\n"
+            "\n"
+            "EUR\n"
+            "Expenses            95.00\n"
+            "  Food              95.00\n"
+            "    Groceries       55.00\n"
+            "    Restaurants     40.00\n"
+            "Income            3000.00\n"
+            "  Зарплата        3000.00\n"
+            "Net              +2905.00\n");
+  EXPECT_EQ(Ok({"report", "--from", "2026-09-01", "--to", "2026-09-30"}),
+            "2026-09-01 – 2026-09-30\n"
+            "\n"
+            "EUR\n"
+            "Expenses        20.00\n"
+            "  Food          20.00\n"
+            "    Groceries   20.00\n"
+            "Net            -20.00\n");
+  EXPECT_EQ(Ok({"report", "--to", "2026-01-01"}),
+            "up to 2026-01-01\n"
+            "No income or expenses in this period.\n");
+}
+
+// The filters pick the operations; --currency shows one currency.
+TEST_F(CliTest, ReportFiltersAndPicksACurrency) {
+  AddExampleData();
+  Ok({"label", "add", "Trip"});
+  // Without --date: today, 2026-10-18.
+  Ok({"expense", "Card EUR", "Groceries", "30", "--label", "Trip"});
+  Ok({"expense", "Cash EUR", "Groceries", "25", "--date", "2026-10-03"});
+  Ok({"expense", "Card EUR", "Restaurants", "40", "--date", "2026-10-04"});
+  Ok({"expense", "Наличные USD", "Restaurants", "7.25"});
+
+  EXPECT_EQ(Ok({"report", "--currency", "USD"}),
+            "2026-10-01 – 2026-10-31\n"
+            "\n"
+            "USD\n"
+            "Expenses          7.25\n"
+            "  Food            7.25\n"
+            "    Restaurants   7.25\n"
+            "Net              -7.25\n");
+  EXPECT_EQ(Ok({"report", "--category", "Restaurants"}),
+            "2026-10-01 – 2026-10-31\n"
+            "\n"
+            "EUR\n"
+            "Expenses          40.00\n"
+            "  Food            40.00\n"
+            "    Restaurants   40.00\n"
+            "Net              -40.00\n"
+            "\n"
+            "USD\n"
+            "Expenses          7.25\n"
+            "  Food            7.25\n"
+            "    Restaurants   7.25\n"
+            "Net              -7.25\n");
+  EXPECT_EQ(Ok({"report", "--account", "Cash EUR"}),
+            "2026-10-01 – 2026-10-31\n"
+            "\n"
+            "EUR\n"
+            "Expenses        25.00\n"
+            "  Food          25.00\n"
+            "    Groceries   25.00\n"
+            "Net            -25.00\n");
+  EXPECT_EQ(Ok({"report", "--label", "Trip"}),
+            "2026-10-01 – 2026-10-31\n"
+            "\n"
+            "EUR\n"
+            "Expenses        30.00\n"
+            "  Food          30.00\n"
+            "    Groceries   30.00\n"
+            "Net            -30.00\n");
+  EXPECT_NE(Error({"report", "--category", "Nope"}).find("Nope"),
+            std::string::npos);
+  EXPECT_FALSE(Error({"report", "--currency", "XYZ"}).empty());
+}
+
 TEST_F(CliTest, ListsCatalogData) {
   AddExampleData();
   Ok({"account", "archive", "Cash EUR"});

@@ -1,4 +1,4 @@
-// Read-only commands: journal, balance.
+// Read-only commands: journal, report, balance.
 
 #include <chrono>
 #include <cstdint>
@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +30,7 @@
 #include "core/person.h"
 #include "core/repositories/operation_repository.h"
 #include "core/services/conversion_service.h"
+#include "core/services/report_service.h"
 #include "core/strong_id.h"
 
 namespace mymoney::cli::commands {
@@ -209,11 +211,10 @@ core::Status SetAccountFilter(Context& context, std::string_view text,
       });
 }
 
-}  // namespace
-
-// journal [--from D] [--to D] [--account NAME|@NAME|@NAME:CODE]
-// [--label NAME]
-core::Result<std::string> Journal(Context& context, const CommandCall& call) {
+// The filter of `journal` and `report`: --from, --to, --account, --label
+// and --category, each optional; a command takes only those it lists.
+core::Result<core::OperationFilter> FilterOptions(Context& context,
+                                                  const CommandCall& call) {
   core::OperationFilter filter;
   const auto from = OptionalDateOption(call, "from");
   const auto to = OptionalDateOption(call, "to");
@@ -235,13 +236,35 @@ core::Result<std::string> Journal(Context& context, const CommandCall& call) {
     }
     filter.label_id = found->id;
   }
+  if (const std::optional<std::string_view> category =
+          call.Option("category")) {
+    const core::Result<core::Category> found =
+        context.categories->GetByName(*category);
+    if (!found) {
+      return std::unexpected(found.error());
+    }
+    filter.category_id = found->id;
+  }
+  return filter;
+}
+
+}  // namespace
+
+// journal [--from D] [--to D] [--account NAME|@NAME|@NAME:CODE]
+// [--label NAME]
+core::Result<std::string> Journal(Context& context, const CommandCall& call) {
+  const core::Result<core::OperationFilter> filter =
+      FilterOptions(context, call);
+  if (!filter) {
+    return std::unexpected(filter.error());
+  }
 
   const core::Result<Names> names = LoadNames(context);
   if (!names) {
     return std::unexpected(names.error());
   }
   const core::Result<std::vector<core::Operation>> operations =
-      context.operations->List(filter);
+      context.operations->List(*filter);
   if (!operations) {
     return std::unexpected(operations.error());
   }
@@ -275,6 +298,126 @@ core::Result<std::string> Journal(Context& context, const CommandCall& call) {
     table.AddRow(std::move(*row));
   }
   return table.Render();
+}
+
+namespace {
+
+// "2026-12-01 – 2026-12-31", "from 2026-12-01", "up to 2026-12-31" or
+// "all time".
+std::string PeriodText(const core::OperationFilter& filter) {
+  if (filter.from.has_value() && filter.to.has_value()) {
+    return std::format("{} – {}", core::FormatDate(*filter.from),
+                       core::FormatDate(*filter.to));
+  }
+  if (filter.from.has_value()) {
+    return "from " + core::FormatDate(*filter.from);
+  }
+  if (filter.to.has_value()) {
+    return "up to " + core::FormatDate(*filter.to);
+  }
+  return "all time";
+}
+
+// The net with its sign: "+1865.00", "-20.00", "0.00".
+std::string SignedAmount(const core::Money& amount, int digits) {
+  const std::string text = core::FormatAmount(amount.minor_units(), digits);
+  return amount.IsPositive() ? "+" + text : text;
+}
+
+// A section's lines: its title and total, then its rows indented, a group's
+// categories twice as far.
+void AddSection(std::string_view title, const core::ReportSection& section,
+                int digits, TextTable& table) {
+  if (section.rows.empty()) {
+    return;
+  }
+  const auto amount = [&](const core::Money& money) {
+    return core::FormatAmount(money.minor_units(), digits);
+  };
+  table.AddRow({std::string(title), amount(section.total)});
+  for (const core::ReportRow& row : section.rows) {
+    table.AddRow({"  " + row.category.name, amount(row.amount)});
+    for (const core::CategoryAmount& category : row.categories) {
+      table.AddRow({"    " + category.category.name, amount(category.amount)});
+    }
+  }
+}
+
+// The currency of --currency, if given; it must be a known currency.
+core::Result<std::optional<core::CurrencyCode>> ReportCurrency(
+    const Context& context, const CommandCall& call) {
+  const std::optional<std::string_view> text = call.Option("currency");
+  if (!text.has_value()) {
+    return std::nullopt;
+  }
+  return core::CurrencyCode::Parse(*text)
+      .and_then([&](core::CurrencyCode code) {
+        return context.currencies->Get(code);
+      })
+      .transform([](const core::Currency& currency) {
+        return std::optional(currency.code());
+      });
+}
+
+// The reports of the currencies, each under its code, apart by an empty
+// line.
+core::Result<std::string> RenderReports(
+    std::span<const core::CurrencyReport> reports, MoneyText& money) {
+  std::string text;
+  for (const core::CurrencyReport& report : reports) {
+    const core::Result<int> digits = money.Digits(report.currency);
+    if (!digits) {
+      return std::unexpected(digits.error());
+    }
+    TextTable table({TextTable::Align::kLeft, TextTable::Align::kRight});
+    AddSection("Expenses", report.expenses, *digits, table);
+    AddSection("Income", report.income, *digits, table);
+    table.AddRow({"Net", SignedAmount(report.net, *digits)});
+    text += std::format("\n{}\n{}", report.currency.code(), table.Render());
+  }
+  return text;
+}
+
+}  // namespace
+
+// report [--from D] [--to D] [--account NAME|@NAME|@NAME:CODE]
+// [--category NAME] [--label NAME] [--currency CODE] (ADR-0025)
+core::Result<std::string> Report(Context& context, const CommandCall& call) {
+  core::Result<core::OperationFilter> filter = FilterOptions(context, call);
+  if (!filter) {
+    return std::unexpected(filter.error());
+  }
+  if (!filter->from.has_value() && !filter->to.has_value()) {
+    // This month.
+    const std::chrono::year_month month =
+        context.today.year() / context.today.month();
+    filter->from = month / std::chrono::day(1);
+    filter->to = std::chrono::year_month_day(month / std::chrono::last);
+  }
+  const core::Result<std::optional<core::CurrencyCode>> currency =
+      ReportCurrency(context, call);
+  if (!currency) {
+    return std::unexpected(currency.error());
+  }
+  core::Result<std::vector<core::CurrencyReport>> reports =
+      context.report_service->Build(*filter);
+  if (!reports) {
+    return std::unexpected(std::move(reports).error());
+  }
+  if (currency->has_value()) {
+    std::erase_if(*reports, [&](const core::CurrencyReport& report) {
+      return report.currency != **currency;
+    });
+  }
+
+  const std::string period = PeriodText(*filter) + "\n";
+  if (reports->empty()) {
+    return period + "No income or expenses in this period.\n";
+  }
+  MoneyText money(context.currencies);
+  return RenderReports(*reports, money).transform([&](const std::string& text) {
+    return period + text;
+  });
 }
 
 namespace {
