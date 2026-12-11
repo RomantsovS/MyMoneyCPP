@@ -70,6 +70,8 @@ add_library(mymoney_core STATIC
   services/rate_update_service.h
   services/refund_service.cpp
   services/refund_service.h
+  services/report_service.cpp
+  services/report_service.h
 )
 add_library(mymoney::core ALIAS mymoney_core)
 
