@@ -8,7 +8,7 @@ This is a personal learning project. Design comes first — see
 [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) and the decision records in
 [`docs/adr/`](docs/adr/).
 
-**Status:** M7e (labels) done — on Android and the desktop the Qt
+**Status:** M7f (income/expense report) built — on Android and the desktop the Qt
 app shows accounts with balances and their total in a chosen currency, manages accounts,
 groups, categories and currencies, downloads exchange rates (ECB, CBR) or takes them by hand,
 enters expenses, income, transfers (between currencies from an amount and a rate, pre-filled
@@ -17,8 +17,8 @@ account goes below zero or an expense's refunds exceed it, and browses, filters,
 deletes operations in the journal. A People tab shows what each person owes you or you owe
 them; lending and paying back are transfers to and from a person, and an expense can be
 split with people. Labels such as a trip mark operations across categories and accounts;
-the journal filters by one. The CLI shows income and expenses by category for a period
-(the app's Report tab is in progress, M7f). 566 unit tests (456 without Qt), plus an adb
+the journal filters by one. A Report tab (and `report` in the CLI) shows income and
+expenses by category for a month, a year or a range, one currency at a time. 566 unit tests (456 without Qt), plus an adb
 smoke test of the Android back navigation (`tools/android-back-test.ps1`).
 
 ## Project layout

@@ -646,7 +646,13 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 - **Learn:** aggregate SQL, report UI (tree / table), Qt Graphs basics (optional).
 - **Done when:** a month's report matches the same month in the old app (checked again with
   the full history after M8).
-- **Decisions:** D33 — design in [ADR-0025](adr/0025-income-expense-report.md).
+  ✔ Built and checked on the emulator against the CLI's `report` on the same database (two
+  months, a group with two categories, a refund, a dollar expense, a label): December, the
+  dollars alone (net in red), the year 2026 and the range 3 Nov – 31 Dec 2026 show the
+  CLI's sums; a tap on *Restaurants* opens the journal at December filtered by it, and in
+  range mode the rows are not tappable. The back test got two Report checks and passes on
+  both emulators. Still open: the comparison with a month in the old app.
+- **Decisions:** D33 ✔ — design in [ADR-0025](adr/0025-income-expense-report.md).
 
 ### M8 — Import from the old app
 - **Build:** export from the 1C app; `mymoney_cli import` command; level-3 categories merged

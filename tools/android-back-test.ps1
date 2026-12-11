@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
     Smoke test of the Android back handling (ADR-0016, ADR-0019, ADR-0021,
-    ADR-0023) on a phone or an emulator, driven with adb.
+    ADR-0023, ADR-0025) on a phone or an emulator, driven with adb.
 
 .DESCRIPTION
     Starts MyMoney, opens a menu, a sub-page, the Journal tab, the filter dialog,
-    the operation form, the People tab and the person form, goes back from each
-    one and checks where the app lands; at the end two backs on Accounts must close the app. Nothing is
+    the operation form, the People tab, the person form, the Report tab and its
+    filter dialog, goes back from each one and checks where the app lands; at the end two backs on Accounts must close the app. Nothing is
     saved or deleted: the app's data stays as it is.
 
     On an emulator it also asks the "Save anyway?" question (ADR-0021): a new
@@ -180,7 +180,7 @@ function Restart-App {
 
 function Test-Accounts($ui) {
     [bool](Find-Node $ui 'Accounts' -Top) -and -not (Find-Node $ui 'Journal' -Top) -and
-        -not (Find-Node $ui 'People' -Top)
+        -not (Find-Node $ui 'People' -Top) -and -not (Find-Node $ui 'Report' -Top)
 }
 
 function Open-Journal {
@@ -191,6 +191,11 @@ function Open-Journal {
 function Open-People {
     Invoke-TapText 'People' -Bottom
     Wait-Ui { param($ui) [bool](Find-Node $ui 'People' -Top) -and -not (Find-Node $ui 'Accounts' -Top) }
+}
+
+function Open-Report {
+    Invoke-TapText 'Report' -Bottom
+    Wait-Ui { param($ui) [bool](Find-Node $ui 'Report' -Top) -and -not (Find-Node $ui 'Accounts' -Top) }
 }
 
 # Leaves a form titled `$title`: the first back may only close the keyboard.
@@ -340,6 +345,27 @@ function Invoke-Scenarios {
     $left = $opened -and (Exit-Form 'New person')
     $ok = $left -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'People' -Top) }) -and (Test-Resumed)
     Add-Result 'person form: back returns to People' $ok
+    if ($ok) {
+        Send-Back
+        $null = Wait-Ui { param($ui) Test-Accounts $ui }
+    } else {
+        Restart-App
+    }
+
+    # The Report tab (ADR-0025): back to Accounts.
+    $opened = Open-Report
+    Send-Back
+    $ok = $opened -and (Wait-Ui { param($ui) Test-Accounts $ui }) -and (Test-Resumed)
+    Add-Result 'Report tab: back shows the Accounts page' $ok
+    if (-not $ok) { Restart-App }
+
+    # The report's filter dialog ("Days" is only there): back closes only it.
+    $opened = Open-Report
+    Invoke-TapText 'Filter' -Top
+    $opened = $opened -and (Wait-Ui { param($ui) [bool](Find-Node $ui 'Days') })
+    Send-Back
+    $ok = $opened -and (Wait-Ui { param($ui) -not (Find-Node $ui 'Days') -and (Find-Node $ui 'Report' -Top) }) -and (Test-Resumed)
+    Add-Result 'report filter dialog: back closes only the dialog, Report stays' $ok
     if ($ok) {
         Send-Back
         $null = Wait-Ui { param($ui) Test-Accounts $ui }
