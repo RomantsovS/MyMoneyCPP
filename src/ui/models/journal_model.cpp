@@ -43,6 +43,7 @@
 #include "core/repositories/person_repository.h"
 #include "core/strong_id.h"
 #include "ui/date_convert.h"
+#include "ui/models/filter_texts.h"
 #include "ui/money_format.h"
 #include "ui/singleton_instance.h"
 
@@ -53,11 +54,6 @@ using AccountInfo = JournalModel::AccountInfo;
 using AccountNames = std::map<core::AccountId, AccountInfo>;
 using CategoryNames = std::map<core::CategoryId, QString>;
 using LabelNames = std::map<core::LabelId, QString>;
-
-QVariantMap Choice(qint64 id, const QString& name) {
-  return {{QStringLiteral("id"), QVariant::fromValue(id)},
-          {QStringLiteral("name"), name}};
-}
 
 QString KindText(core::OperationType type) {
   switch (type) {
@@ -71,17 +67,6 @@ QString KindText(core::OperationType type) {
       return QStringLiteral("refund");
   }
   return {};
-}
-
-// "Октябрь 2026": the standalone month name, capitalized (Russian names are
-// lower case).
-QString MonthTitle(std::chrono::year_month month) {
-  QString name = QLocale().standaloneMonthName(
-      static_cast<int>(static_cast<unsigned>(month.month())));
-  if (!name.isEmpty()) {
-    name.front() = name.front().toUpper();
-  }
-  return QStringLiteral("%1 %2").arg(name).arg(static_cast<int>(month.year()));
 }
 
 // Adds `all` with their names and their currencies' decimal places; a
@@ -153,16 +138,6 @@ QVariantList PersonChoices(const std::vector<core::Person>& persons) {
   return choices;
 }
 
-// "Any label", then every label - also archived ones; by name.
-QVariantList LabelChoices(const std::vector<core::Label>& labels) {
-  QVariantList choices{Choice(-1, JournalModel::tr("Any label"))};
-  for (const core::Label& label : labels) {
-    choices.append(
-        Choice(label.id.value(), QString::fromStdString(label.name)));
-  }
-  return choices;
-}
-
 LabelNames NamesOf(const std::vector<core::Label>& labels) {
   LabelNames names;
   for (const core::Label& label : labels) {
@@ -209,42 +184,6 @@ CategoryNames NamesOf(const std::vector<core::Category>& categories) {
     names.emplace(category.id, QString::fromStdString(category.name));
   }
   return names;
-}
-
-// Like the Categories page, for one kind: root categories, then each group
-// followed by its categories (indented).
-void AppendCategoryChoices(const std::vector<core::Category>& all,
-                           core::CategoryKind kind, QVariantList* choices) {
-  const auto choice = [](const core::Category& category, bool indented) {
-    const QString name = QString::fromStdString(category.name);
-    return Choice(category.id.value(),
-                  indented ? QStringLiteral("    ") + name : name);
-  };
-  for (const core::Category& category : all) {
-    if (category.kind == kind && !category.is_group &&
-        !category.parent_id.has_value()) {
-      choices->append(choice(category, false));
-    }
-  }
-  for (const core::Category& group : all) {
-    if (group.kind != kind || !group.is_group) {
-      continue;
-    }
-    choices->append(choice(group, false));
-    for (const core::Category& category : all) {
-      if (category.parent_id == group.id) {
-        choices->append(choice(category, true));
-      }
-    }
-  }
-}
-
-// "Any category", then the expense and the income tree.
-QVariantList CategoryChoices(const std::vector<core::Category>& all) {
-  QVariantList choices{Choice(-1, JournalModel::tr("Any category"))};
-  AppendCategoryChoices(all, core::CategoryKind::kExpense, &choices);
-  AppendCategoryChoices(all, core::CategoryKind::kIncome, &choices);
-  return choices;
 }
 
 // The texts of a journal row that depend on the operation's type.
@@ -412,13 +351,7 @@ void JournalModel::setAccountId(qint64 account_id) {
 }
 
 QString JournalModel::accountName() const {
-  for (const QVariant& choice : account_choices_) {
-    const QVariantMap map = choice.toMap();
-    if (map.value(QStringLiteral("id")).toLongLong() == account_id_) {
-      return map.value(QStringLiteral("name")).toString();
-    }
-  }
-  return {};
+  return ChoiceName(account_choices_, account_id_);
 }
 
 void JournalModel::setPersonId(qint64 person_id) {
@@ -429,13 +362,7 @@ void JournalModel::setPersonId(qint64 person_id) {
 }
 
 QString JournalModel::personName() const {
-  for (const QVariant& choice : person_choices_) {
-    const QVariantMap map = choice.toMap();
-    if (map.value(QStringLiteral("id")).toLongLong() == person_id_) {
-      return map.value(QStringLiteral("name")).toString();
-    }
-  }
-  return {};
+  return ChoiceName(person_choices_, person_id_);
 }
 
 void JournalModel::setCategoryId(qint64 category_id) {
@@ -446,13 +373,7 @@ void JournalModel::setCategoryId(qint64 category_id) {
 }
 
 QString JournalModel::categoryName() const {
-  for (const QVariant& choice : category_choices_) {
-    const QVariantMap map = choice.toMap();
-    if (map.value(QStringLiteral("id")).toLongLong() == category_id_) {
-      return map.value(QStringLiteral("name")).toString().trimmed();
-    }
-  }
-  return {};
+  return ChoiceName(category_choices_, category_id_);
 }
 
 void JournalModel::setLabelId(qint64 label_id) {
@@ -463,13 +384,7 @@ void JournalModel::setLabelId(qint64 label_id) {
 }
 
 QString JournalModel::labelName() const {
-  for (const QVariant& choice : label_choices_) {
-    const QVariantMap map = choice.toMap();
-    if (map.value(QStringLiteral("id")).toLongLong() == label_id_) {
-      return map.value(QStringLiteral("name")).toString();
-    }
-  }
-  return {};
+  return ChoiceName(label_choices_, label_id_);
 }
 
 void JournalModel::setCommentText(const QString& text) {
@@ -477,6 +392,18 @@ void JournalModel::setCommentText(const QString& text) {
     comment_text_ = text;
     reload();
   }
+}
+
+void JournalModel::showMonth(int year, int month, qint64 account_id,
+                             qint64 category_id, qint64 label_id) {
+  month_ = std::chrono::year{year} /
+           std::chrono::month{static_cast<unsigned>(month)};
+  account_id_ = account_id;
+  person_id_ = -1;
+  category_id_ = category_id;
+  label_id_ = label_id;
+  comment_text_.clear();
+  reload();
 }
 
 void JournalModel::previousMonth() {
@@ -501,7 +428,7 @@ void JournalModel::reload() {
   // The names behind the ids, then the operations.
   const core::Result<std::vector<core::Person>> persons =
       labels_->List().and_then([&](const std::vector<core::Label>& labels) {
-        label_choices = LabelChoices(labels);
+        label_choices = LabelChoices(labels, tr("Any label"));
         label_names = NamesOf(labels);
         // A deleted label filters nothing any more.
         if (label_id_ >= 0 && !label_names.contains(core::LabelId(label_id_))) {
@@ -519,7 +446,7 @@ void JournalModel::reload() {
             account_choices = AccountChoices(accounts);
             return categories_->List().and_then(
                 [&](const std::vector<core::Category>& all) {
-                  category_choices = CategoryChoices(all);
+                  category_choices = CategoryChoices(all, tr("Any category"));
                   return operations_->List(Filter()).and_then(
                       [&](std::vector<core::Operation> operations) {
                         // Only a search is limited; a month shows all.

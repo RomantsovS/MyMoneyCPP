@@ -161,6 +161,10 @@ class JournalModel : public QAbstractListModel {
   // Empty unless the last reload() failed.
   [[nodiscard]] QString errorText() const { return error_text_; }
 
+  // The month (1..12) with only these filters (-1: none); the Report tab's
+  // link to a category's operations (ADR-0025).
+  Q_INVOKABLE void showMonth(int year, int month, qint64 account_id,
+                             qint64 category_id, qint64 label_id);
   Q_INVOKABLE void previousMonth();
   Q_INVOKABLE void nextMonth();
   // Reads the operations again (after an operation, account or category

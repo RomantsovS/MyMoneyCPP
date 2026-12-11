@@ -41,6 +41,7 @@
 #include "ui/models/journal_model.h"
 #include "ui/models/labels_model.h"
 #include "ui/models/people_model.h"
+#include "ui/models/report_model.h"
 #include "ui/network_fetch.h"
 #include "ui/singleton_instance.h"
 
@@ -66,6 +67,7 @@ using mymoney::ui::PeopleModel;
 using mymoney::ui::PersonEditor;
 using mymoney::ui::RateDownloader;
 using mymoney::ui::RateEditor;
+using mymoney::ui::ReportModel;
 using mymoney::ui::SingletonInstance;
 
 // The per-user app data folder: on Windows and Linux the same file as the
@@ -157,9 +159,16 @@ int main(int argc, char* argv[]) {
   PersonEditor person_editor(services.persons(), services.person_service());
   LabelsModel labels(services.labels());
   LabelEditor label_editor(services.labels(), services.label_service());
+  ReportModel report(services.accounts(), services.categories(),
+                     services.currencies(), services.labels(),
+                     services.report_service(), mymoney::ui::LocalToday);
   // The People tab's totals use the Accounts page's display currency.
   QObject::connect(&account_list, &AccountListModel::loaded, &people, [&] {
     people.setDisplayCurrency(account_list.displayCurrency());
+  });
+  // The Report tab starts with the same currency (ADR-0025).
+  QObject::connect(&account_list, &AccountListModel::loaded, &report, [&] {
+    report.setDisplayCurrency(account_list.displayCurrency());
   });
   account_list.reload();
   currency_list.reload();
@@ -216,6 +225,16 @@ int main(int argc, char* argv[]) {
                    &LabelsModel::reload);
   QObject::connect(&label_editor, &LabelEditor::saved, &journal,
                    &JournalModel::reload);
+  // The report sums operations and shows the names of categories, accounts
+  // and labels (ADR-0025).
+  QObject::connect(&operation_editor, &OperationEditor::saved, &report,
+                   &ReportModel::reload);
+  QObject::connect(&category_editor, &CategoryEditor::saved, &report,
+                   &ReportModel::reload);
+  QObject::connect(&account_editor, &AccountEditor::saved, &report,
+                   &ReportModel::reload);
+  QObject::connect(&label_editor, &LabelEditor::saved, &report,
+                   &ReportModel::reload);
 
   // D12, option B: QML gets exactly these objects as its singletons.
   const SingletonInstance<AccountListModel>::Registration account_list_qml(
@@ -249,6 +268,7 @@ int main(int argc, char* argv[]) {
   const SingletonInstance<LabelsModel>::Registration labels_qml(&labels);
   const SingletonInstance<LabelEditor>::Registration label_editor_qml(
       &label_editor);
+  const SingletonInstance<ReportModel>::Registration report_qml(&report);
 
   // On start, unless a download already worked today (ADR-0020). It runs
   // while the event loop runs; a failure shows on the Currencies page.

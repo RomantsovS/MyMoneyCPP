@@ -126,6 +126,24 @@ TEST_F(JournalModelTest, FiltersByAccountAndByCategoryOrGroup) {
   EXPECT_EQ(model_.accountName(), u"Cash"_s);
 }
 
+// The Report tab's link (ADR-0025): a month with exactly these filters.
+TEST_F(JournalModelTest, ShowsAMonthWithTheReportsFilters) {
+  Expense(Date(2026, 9, 1), cafe_, 100);
+  Expense(Date(2026, 9, 2), taxi_, 200);
+  model_.setCommentText(u"lunch"_s);
+  model_.setPersonId(7);
+
+  model_.showMonth(2026, 9, card_.id.value(), food_.id.value(), -1);
+  EXPECT_EQ(model_.monthTitle(), u"September 2026"_s);
+  EXPECT_FALSE(model_.searching());
+  EXPECT_EQ(model_.personId(), -1);
+  EXPECT_EQ(model_.accountId(), card_.id.value());
+  EXPECT_EQ(model_.categoryId(), food_.id.value());
+  EXPECT_EQ(model_.labelId(), -1);
+  ASSERT_EQ(model_.rowCount({}), 1);
+  EXPECT_EQ(Data(0, JournalModel::kTitleRole), u"Cafe"_s);
+}
+
 TEST_F(JournalModelTest, CommentSearchCoversAllMonths) {
   Expense(Date(2024, 3, 1), cafe_, 100, "Coffee with Anna");
   Expense(Date(2026, 10, 2), cafe_, 200, "coffee");

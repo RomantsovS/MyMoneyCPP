@@ -584,6 +584,11 @@ Page {
 
     DateDialog {
         id: dateDialog
+
+        year: OperationEditor.year
+        month: OperationEditor.month
+        day: OperationEditor.day
+        onPicked: (year, month, day) => OperationEditor.setDate(year, month, day)
     }
 
     Component {

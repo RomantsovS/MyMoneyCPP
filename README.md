@@ -18,7 +18,7 @@ deletes operations in the journal. A People tab shows what each person owes you 
 them; lending and paying back are transfers to and from a person, and an expense can be
 split with people. Labels such as a trip mark operations across categories and accounts;
 the journal filters by one. The CLI shows income and expenses by category for a period
-(the app's Report tab is in progress, M7f). 561 unit tests (456 without Qt), plus an adb
+(the app's Report tab is in progress, M7f). 566 unit tests (456 without Qt), plus an adb
 smoke test of the Android back navigation (`tools/android-back-test.ps1`).
 
 ## Project layout

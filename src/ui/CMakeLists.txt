@@ -27,6 +27,8 @@ set(mymoney_ui_qml_files
   OperationForm
   PeoplePage
   PersonForm
+  ReportFilter
+  ReportPage
   StartupError
 )
 list(TRANSFORM mymoney_ui_qml_files REPLACE "(.+)" "qml/\\1.qml"
@@ -79,12 +81,16 @@ qt_add_qml_module(mymoney_ui
     models/currency_list_model.h
     models/currency_rates_model.cpp
     models/currency_rates_model.h
+    models/filter_texts.cpp
+    models/filter_texts.h
     models/journal_model.cpp
     models/journal_model.h
     models/labels_model.cpp
     models/labels_model.h
     models/people_model.cpp
     models/people_model.h
+    models/report_model.cpp
+    models/report_model.h
     money_format.cpp
     money_format.h
     network_fetch.cpp

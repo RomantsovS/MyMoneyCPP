@@ -6,17 +6,23 @@ import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-import MyMoney.UI
-
-// The calendar for any date other than today or yesterday (ADR-0017). It
-// passes the chosen date to OperationEditor as numbers - never as a
-// JavaScript Date, which is a time in a time zone.
+// A calendar: the operation form's "Other date" (ADR-0017) and the report's
+// range (ADR-0025). Dates go in and out as numbers - never as a JavaScript
+// Date, which is a time in a time zone.
 Dialog {
     id: dialog
 
+    // The date shown as chosen (month 1..12); the calendar opens at it.
+    property int year
+    property int month
+    property int day
+
     // The month on screen, as MonthGrid counts it: month 0..11.
-    property int shownYear: OperationEditor.year
-    property int shownMonth: OperationEditor.month - 1
+    property int shownYear: dialog.year
+    property int shownMonth: dialog.month - 1
+
+    // A day was tapped (month 1..12); the dialog closes itself.
+    signal picked(int year, int month, int day)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -32,10 +38,10 @@ Dialog {
     title: qsTr("Date")
     standardButtons: Dialog.Cancel
 
-    // Always start at the month of the current date.
+    // Always start at the month of the chosen date.
     onAboutToShow: {
-        shownYear = OperationEditor.year;
-        shownMonth = OperationEditor.month - 1;
+        shownYear = dialog.year;
+        shownMonth = dialog.month - 1;
     }
 
     ColumnLayout {
@@ -95,7 +101,7 @@ Dialog {
                 required property int year
                 required property bool today
 
-                readonly property bool chosen: cell.year === OperationEditor.year && cell.month + 1 === OperationEditor.month && cell.day === OperationEditor.day
+                readonly property bool chosen: cell.year === dialog.year && cell.month + 1 === dialog.month && cell.day === dialog.day
 
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
@@ -106,7 +112,7 @@ Dialog {
 
                 TapHandler {
                     onTapped: {
-                        OperationEditor.setDate(cell.year, cell.month + 1, cell.day);
+                        dialog.picked(cell.year, cell.month + 1, cell.day);
                         dialog.close();
                     }
                 }

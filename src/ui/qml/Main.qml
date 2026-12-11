@@ -5,7 +5,7 @@ import MyMoney.UI
 
 // The main window (ADR-0016): Material style, light or dark as the system
 // says; bottom tabs, each tab with its own page stack: Accounts, Journal
-// (ADR-0019) and People (ADR-0023).
+// (ADR-0019), People (ADR-0023) and Report (ADR-0025).
 ApplicationWindow {
     id: root
 
@@ -24,7 +24,7 @@ ApplicationWindow {
     Material.accent: Material.Teal
 
     // The page stack of the tab on screen.
-    readonly property StackView currentStack: tabs.currentIndex === 1 ? journalStack : tabs.currentIndex === 2 ? peopleStack : accountsStack
+    readonly property StackView currentStack: [accountsStack, journalStack, peopleStack, reportStack][tabs.currentIndex] ?? accountsStack
 
     // A closing dialog leaves the focus on the window's root item (the only
     // item without a parent) for a moment, outside the pages that handle the
@@ -66,6 +66,10 @@ ApplicationWindow {
         }
         TabButton {
             text: qsTr("People")
+            focusPolicy: Qt.NoFocus
+        }
+        TabButton {
+            text: qsTr("Report")
             focusPolicy: Qt.NoFocus
         }
     }
@@ -131,6 +135,20 @@ ApplicationWindow {
                 }
             }
         }
+
+        StackView {
+            id: reportStack
+
+            initialItem: ReportPage {
+                // A tap on a category (month mode): its operations of that
+                // month in the journal, with the report's account and label.
+                onCategoryChosen: categoryId => {
+                    JournalModel.showMonth(ReportModel.year, ReportModel.month, ReportModel.accountId, categoryId, ReportModel.labelId);
+                    journalStack.popToIndex(0);
+                    pages.setCurrentIndex(1);
+                }
+            }
+        }
     }
 
     // A short message after an operation was saved (ADR-0017), shown over
@@ -152,8 +170,8 @@ ApplicationWindow {
         }
     }
 
-    // Back: one page back in the current tab; on the first page of Journal or
-    // People to Accounts; on Accounts a hint first, and a second back within two
+    // Back: one page back in the current tab; on the first page of Journal,
+    // People or Report to Accounts; on Accounts a hint first, and a second back within two
     // seconds closes the app.
     function goBack() {
         if (root.currentStack.depth > 1) {
