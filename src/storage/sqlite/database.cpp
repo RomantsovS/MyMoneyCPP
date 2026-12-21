@@ -91,4 +91,9 @@ std::int64_t Database::ChangedRows() const {
   return sqlite3_changes64(db_.get());
 }
 
+bool Database::InTransaction() const {
+  // Autocommit mode is SQLite's "no transaction is open".
+  return sqlite3_get_autocommit(db_.get()) == 0;
+}
+
 }  // namespace mymoney::storage::sqlite

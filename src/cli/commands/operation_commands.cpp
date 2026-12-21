@@ -294,16 +294,57 @@ core::Result<std::vector<core::Share>> ParseShares(Context& context,
   return shares;
 }
 
+// An account given in a command, and how the CLI names it.
+struct Side {
+  core::Account account;
+  std::string label;
+};
+
+// An account argument: your account by name, or a person's debt account
+// (ADR-0023): "@Anna:USD", or "@Anna" with `other` - in a transfer, the
+// other side's currency. The debt account is created if needed.
+core::Result<Side> AccountArgument(Context& context, std::string_view text,
+                                   std::optional<core::CurrencyCode> other) {
+  const std::optional<PersonRef> person = ParsePersonRef(text);
+  if (!person.has_value()) {
+    return context.accounts->GetByName(text).transform(
+        [](core::Account account) {
+          std::string label = account.name;
+          return Side{.account = std::move(account), .label = std::move(label)};
+        });
+  }
+  const std::optional<core::CurrencyCode> currency =
+      person->currency.has_value() ? person->currency : other;
+  if (!currency.has_value()) {
+    return core::MakeError(
+        core::ErrorCode::kInvalidArgument,
+        std::format("give the currency of the debt: @{}:CODE", person->name));
+  }
+  return context.persons->GetByName(person->name)
+      .and_then([&](const core::Person& found) {
+        return context.debt_service->DebtAccount(found.id, *currency);
+      })
+      .and_then([&](core::Account account) {
+        return AccountLabel(context, account).transform([&](std::string label) {
+          return Side{.account = std::move(account), .label = std::move(label)};
+        });
+      });
+}
+
 // expense, income and refund without --of: <account> <category> <amount>
 // [--date] [--comment]; an expense also [--share]... or [--split].
+// The account may be a person's: @Anna:EUR.
 core::Result<std::string> AddSingleMovement(Context& context,
                                             const CommandCall& call,
                                             core::OperationType type) {
-  const core::Result<core::Account> account =
-      context.accounts->GetByName(call.arguments.at(0));
-  if (!account) {
-    return std::unexpected(account.error());
+  // A person's account pays an expense for you or gets an income (ADR-0023
+  // amendment): "@Anna:EUR".
+  const core::Result<Side> side =
+      AccountArgument(context, call.arguments.at(0), std::nullopt);
+  if (!side) {
+    return std::unexpected(side.error());
   }
+  const core::Account* const account = &side->account;
   const core::Result<core::Category> category =
       context.categories->GetByName(call.arguments.at(1));
   if (!category) {
@@ -348,7 +389,7 @@ core::Result<std::string> AddSingleMovement(Context& context,
               return std::format(
                          "Added {} #{}: {} {} '{}' ({}) on {}{}{}.\n",
                          OperationTypeName(type), posted.id.value(),
-                         amount_text, expense ? "from" : "to", account->name,
+                         amount_text, expense ? "from" : "to", side->label,
                          category->name, core::FormatDate(*date),
                          note->empty() ? "" : "; " + *note, posted.labels) +
                      posted.warnings;
@@ -512,43 +553,6 @@ core::Result<core::Money> AmountAtRate(MoneyText& money, std::string_view text,
   return core::Money(*amount_in, to);
 }
 
-// One side of a transfer: the account and how the CLI names it.
-struct Side {
-  core::Account account;
-  std::string label;
-};
-
-// A transfer side: your account by name, or a person's debt account
-// (ADR-0023): "@Anna:USD", or "@Anna" in `other` - the other side's
-// currency. The debt account is created if needed.
-core::Result<Side> TransferSide(Context& context, std::string_view text,
-                                std::optional<core::CurrencyCode> other) {
-  const std::optional<PersonRef> person = ParsePersonRef(text);
-  if (!person.has_value()) {
-    return context.accounts->GetByName(text).transform(
-        [](core::Account account) {
-          std::string label = account.name;
-          return Side{.account = std::move(account), .label = std::move(label)};
-        });
-  }
-  const std::optional<core::CurrencyCode> currency =
-      person->currency.has_value() ? person->currency : other;
-  if (!currency.has_value()) {
-    return core::MakeError(
-        core::ErrorCode::kInvalidArgument,
-        std::format("give the currency of the debt: @{}:CODE", person->name));
-  }
-  return context.persons->GetByName(person->name)
-      .and_then([&](const core::Person& found) {
-        return context.debt_service->DebtAccount(found.id, *currency);
-      })
-      .and_then([&](core::Account account) {
-        return AccountLabel(context, account).transform([&](std::string label) {
-          return Side{.account = std::move(account), .label = std::move(label)};
-        });
-      });
-}
-
 // Both sides of a transfer. "@Anna" takes the other side's currency, so
 // that side is looked up first.
 core::Result<std::pair<Side, Side>> TransferSides(Context& context,
@@ -558,16 +562,16 @@ core::Result<std::pair<Side, Side>> TransferSides(Context& context,
   const bool from_first =
       !from_person.has_value() || from_person->currency.has_value();
   if (from_first) {
-    return TransferSide(context, from_text, std::nullopt)
+    return AccountArgument(context, from_text, std::nullopt)
         .and_then([&](Side from) {
-          return TransferSide(context, to_text, from.account.currency)
+          return AccountArgument(context, to_text, from.account.currency)
               .transform([&](Side to) {
                 return std::pair{std::move(from), std::move(to)};
               });
         });
   }
-  return TransferSide(context, to_text, std::nullopt).and_then([&](Side to) {
-    return TransferSide(context, from_text, to.account.currency)
+  return AccountArgument(context, to_text, std::nullopt).and_then([&](Side to) {
+    return AccountArgument(context, from_text, to.account.currency)
         .transform([&](Side from) {
           return std::pair{std::move(from), std::move(to)};
         });

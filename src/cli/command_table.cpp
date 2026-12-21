@@ -188,13 +188,15 @@ const std::array<CommandSpec, 29> kCommands{{
      .usage = "<account> <category> <amount> [--share NAME=AMOUNT ... | --split NAME,NAME...] "
               "[--date D] [--comment TEXT] [--label NAME ...]",
      .description = "Record money spent (--share, --split: a bill shared with people, "
-                    "who then owe you their part; --split divides it equally)",
+                    "who then owe you their part; --split divides it equally); the "
+                    "account @NAME:CODE: that person paid it for you",
      .min_arguments = 3, .max_arguments = 3,
      .options = kExpenseOptions, .required_options = kNone,
      .handler = commands::Expense,},
     {.name = "income",
      .usage = "<account> <category> <amount> [--date D] [--comment TEXT] [--label NAME ...]",
-     .description = "Record money received",
+     .description = "Record money received; the account @NAME:CODE: that person owes "
+                    "you it",
      .min_arguments = 3, .max_arguments = 3,
      .options = kOperationOptions, .required_options = kNone,
      .handler = commands::Income},

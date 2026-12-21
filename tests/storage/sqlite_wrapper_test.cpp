@@ -9,6 +9,7 @@
 #include "storage/sqlite/database.h"
 #include "storage/sqlite/statement.h"
 #include "storage/sqlite/transaction.h"
+#include "storage/sqlite_person_repository.h"
 #include "storage/storage.h"
 
 namespace mymoney::storage::sqlite {
@@ -90,6 +91,71 @@ TEST_F(SqliteWrapperTest, CommittedTransactionIsKept) {
   ASSERT_TRUE(transaction.Commit());
 
   EXPECT_EQ(CountItems(), 1);
+}
+
+// ADR-0026: transactions nest as savepoints, so many repository calls can
+// be one unit.
+TEST_F(SqliteWrapperTest, ANestedTransactionIsStoredOnlyWithTheOuterOne) {
+  {
+    const Transaction outer = Transaction::Begin(db_).value();
+    EXPECT_TRUE(db_.InTransaction());
+    Transaction inner = Transaction::Begin(db_).value();
+    ASSERT_TRUE(db_.Run("INSERT INTO item (number) VALUES (1)"));
+    ASSERT_TRUE(inner.Commit());
+    EXPECT_TRUE(db_.InTransaction());  // the outer one is still open
+    EXPECT_EQ(CountItems(), 1);
+  }  // the outer one is rolled back
+
+  EXPECT_FALSE(db_.InTransaction());
+  EXPECT_EQ(CountItems(), 0);
+}
+
+TEST_F(SqliteWrapperTest, ACommittedNestedTransactionIsKeptWithTheOuterOne) {
+  Transaction outer = Transaction::Begin(db_).value();
+  Transaction inner = Transaction::Begin(db_).value();
+  ASSERT_TRUE(db_.Run("INSERT INTO item (number) VALUES (1)"));
+  ASSERT_TRUE(inner.Commit());
+  ASSERT_TRUE(outer.Commit());
+
+  EXPECT_FALSE(db_.InTransaction());
+  EXPECT_EQ(CountItems(), 1);
+}
+
+TEST_F(SqliteWrapperTest, ANestedRollbackUndoesOnlyItsOwnChanges) {
+  Transaction outer = Transaction::Begin(db_).value();
+  ASSERT_TRUE(db_.Run("INSERT INTO item (number) VALUES (1)"));
+  {
+    const Transaction inner = Transaction::Begin(db_).value();
+    ASSERT_TRUE(db_.Run("INSERT INTO item (number) VALUES (2)"));
+    {
+      Transaction innermost = Transaction::Begin(db_).value();
+      ASSERT_TRUE(db_.Run("INSERT INTO item (number) VALUES (3)"));
+      ASSERT_TRUE(innermost.Commit());
+    }
+  }  // rolls back 2 and 3, not 1
+  ASSERT_TRUE(db_.Run("INSERT INTO item (number) VALUES (4)"));
+  ASSERT_TRUE(outer.Commit());
+
+  Statement numbers =
+      db_.Prepare("SELECT group_concat(number) FROM item").value();
+  ASSERT_TRUE(numbers.Step().value());
+  EXPECT_EQ(numbers.Column<std::string>(0), "1,4");
+}
+
+// A repository call inside an outer transaction is part of it.
+TEST(NestedRepositoryTest, ARepositoryCallJoinsTheOuterTransaction) {
+  Database db = OpenStorage(":memory:").value();
+  SqlitePersonRepository persons(&db);
+  {
+    const Transaction outer = Transaction::Begin(db).value();
+    ASSERT_TRUE(persons.Add("Anna"));
+    ASSERT_TRUE(persons.Add("Boris"));
+    // A failing call does not end the outer transaction.
+    EXPECT_FALSE(persons.Add("Anna"));
+    EXPECT_EQ(persons.List()->size(), 2U);
+  }  // never committed
+
+  EXPECT_TRUE(persons.List()->empty());
 }
 
 // The schema defends itself: these writes bypass all C++ validation.

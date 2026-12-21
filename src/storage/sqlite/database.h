@@ -55,6 +55,9 @@ class Database {
   // How many rows the last INSERT, UPDATE or DELETE changed.
   [[nodiscard]] std::int64_t ChangedRows() const;
 
+  // Whether a transaction is open on this connection.
+  [[nodiscard]] bool InTransaction() const;
+
  private:
   struct Closer {
     void operator()(sqlite3* db) const noexcept;

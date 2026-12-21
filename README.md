@@ -180,6 +180,14 @@ mymoney-cli people                     # who owes you, whom you owe; --in EUR: t
 mymoney-cli journal --account '@Anna'  # everything with Anna, in all currencies
 ```
 
+When a person pays for you, the expense is paid from their debt account (`@Anna:EUR`; the
+currency is needed, as there is no other side): your category counts it, and you owe them.
+An income on `@Anna:EUR` means she owes you more:
+
+```
+mymoney-cli expense '@Anna:EUR' Restaurants 30   # Anna paid your dinner
+```
+
 A joint expense cannot be refunded with `--of`: refund your share without a link and
 settle the debts with transfers. `person archive` needs all of the person's debts at zero.
 

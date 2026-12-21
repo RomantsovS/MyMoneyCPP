@@ -32,12 +32,13 @@ class OperationService {
   // matches the operation type (income, or expense for an expense or a
   // refund). A linked refund (ADR-0022): its original exists and is an
   // expense, and the refund has its currency and category and is dated on or
-  // after it. People's debt accounts (ADR-0023) appear only in transfers and
-  // as the shares of an expense; the payer of an expense, an income and a
-  // refund are your own accounts. A joint expense cannot be refunded with a
-  // link. Every label exists and is not archived (ADR-0024), except that a
-  // linked refund may have its expense's labels. Nothing is stored if any
-  // check fails.
+  // after it. People's debt accounts (ADR-0023 and its 2026-12-21
+  // amendment) appear in transfers, as the shares of an expense, as the payer
+  // of an expense without shares and as the account of an income; a refund
+  // and the payer of a joint expense are your own accounts. A joint expense
+  // cannot be refunded with a link. Every label exists and is not archived
+  // (ADR-0024), except that a linked refund may have its expense's labels.
+  // Nothing is stored if any check fails.
   [[nodiscard]] Result<Operation> Post(const OperationDraft& draft);
 
   // Makes operation `id` the given draft (ADR-0019). The new draft follows
@@ -58,9 +59,11 @@ class OperationService {
   // CheckMovement() for every movement of `draft`.
   [[nodiscard]] Status CheckMovements(const OperationDraft& draft);
   // `index` is the movement's position in the draft: an expense's first
-  // movement is the payer, the others are its shares (ADR-0023).
+  // movement is the payer, the others are its shares (ADR-0023); `shared`:
+  // the draft is an expense with shares.
   [[nodiscard]] Status CheckMovement(const Movement& movement,
-                                     OperationType type, std::size_t index);
+                                     OperationType type, std::size_t index,
+                                     bool shared);
   // "account 'Card'", or "Anna's account in EUR" for a debt account.
   [[nodiscard]] std::string Describe(const Account& account);
   // kRuleViolation if one of the operation's accounts is archived.

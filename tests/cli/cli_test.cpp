@@ -772,6 +772,32 @@ TEST_F(CliPeopleTest, SharedBillsAreJointExpenses) {
             "Owed to you: 53.33 EUR\n");
 }
 
+// ADR-0023 amendment (2026-12-21): a person's account pays an expense for
+// you, or gets an income.
+TEST_F(CliPeopleTest, APersonCanPayForYou) {
+  EXPECT_EQ(Ok({"expense", "@Anna:EUR", "Restaurants", "30"}),
+            "Added expense #1: 30.00 EUR from 'Anna · EUR' (Restaurants) on "
+            "2026-10-18.\n");
+  EXPECT_EQ(Ok({"income", "@Boris:USD", "Зарплата", "50"}),
+            "Added income #2: 50.00 USD to 'Boris · USD' (Зарплата) on "
+            "2026-10-18.\n");
+
+  EXPECT_EQ(Ok({"people"}),
+            "Anna   you owe   30.00 EUR\n"
+            "Boris  owes you  50.00 USD\n"
+            "Owed to you: 50.00 USD\n"
+            "You owe: 30.00 EUR\n");
+  EXPECT_EQ(
+      Error({"expense", "@Anna:EUR", "Restaurants", "30", "--split", "Boris"}),
+      "error: a joint expense is paid from one of your own accounts, "
+      "not from Anna's account in EUR\n");
+  EXPECT_EQ(Error({"refund", "@Anna:EUR", "Restaurants", "5"}),
+            "error: a refund goes to one of your own accounts, not to Anna's "
+            "account in EUR\n");
+  EXPECT_EQ(Error({"income", "@Anna", "Зарплата", "10"}),
+            "error: give the currency of the debt: @Anna:CODE\n");
+}
+
 TEST_F(CliPeopleTest, JournalFiltersByPerson) {
   Ok({"transfer", "Card EUR", "@Anna", "10"});
   Ok({"transfer", "Наличные USD", "@Anna", "5"});
@@ -830,8 +856,6 @@ TEST_F(CliPeopleTest, PeopleErrorsSayWhy) {
             "refund your share without a link and settle the debts with "
             "transfers\n");
   EXPECT_EQ(Error({"person", "add", "Anna"}).substr(0, 7), "error: ");
-  EXPECT_EQ(Error({"income", "@Anna", "Зарплата", "10"}).substr(0, 7),
-            "error: ");
   // Nothing but the first expense was saved.
   EXPECT_EQ(Ok({"journal"}).find("#2"), std::string::npos);
 }

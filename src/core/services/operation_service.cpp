@@ -254,7 +254,9 @@ Status OperationService::CheckAccountsActive(const OperationDraft& stored) {
 Status OperationService::CheckMovements(const OperationDraft& draft) {
   std::size_t index = 0;
   for (const Movement& movement : draft.movements()) {
-    if (Status status = CheckMovement(movement, draft.type(), index); !status) {
+    if (Status status =
+            CheckMovement(movement, draft.type(), index, draft.has_shares());
+        !status) {
       return status;
     }
     ++index;
@@ -273,7 +275,8 @@ std::string OperationService::Describe(const Account& account) {
 }
 
 Status OperationService::CheckMovement(const Movement& movement,
-                                       OperationType type, std::size_t index) {
+                                       OperationType type, std::size_t index,
+                                       bool shared) {
   const Result<Account> account = accounts_->Get(movement.account_id);
   if (!account) {
     return std::unexpected(account.error());
@@ -289,8 +292,9 @@ Status OperationService::CheckMovement(const Movement& movement,
                                  Describe(*account), account->currency.code(),
                                  movement.amount.currency().code()));
   }
-  // People's debt accounts (ADR-0023): in transfers, and as the shares of
-  // an expense - never paying an expense, receiving an income or a refund.
+  // People's debt accounts (ADR-0023 and its 2026-12-21 amendment): in
+  // transfers, as the shares of an expense, paying an expense for you and
+  // receiving an income - never a refund, nor paying a joint expense.
   const bool share = type == OperationType::kExpense && index > 0;
   if (share && !account->is_debt()) {
     return MakeError(ErrorCode::kRuleViolation,
@@ -298,10 +302,16 @@ Status OperationService::CheckMovement(const Movement& movement,
                                  "{}",
                                  Describe(*account)));
   }
-  if (!share && type != OperationType::kTransfer && account->is_debt()) {
+  if (account->is_debt() && type == OperationType::kRefund) {
     return MakeError(ErrorCode::kRuleViolation,
-                     std::format("{} can only be used in transfers and "
-                                 "shares",
+                     std::format("a refund goes to one of your own accounts, "
+                                 "not to {}",
+                                 Describe(*account)));
+  }
+  if (account->is_debt() && shared && !share) {
+    return MakeError(ErrorCode::kRuleViolation,
+                     std::format("a joint expense is paid from one of your "
+                                 "own accounts, not from {}",
                                  Describe(*account)));
   }
 

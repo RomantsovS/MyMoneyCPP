@@ -99,28 +99,51 @@ TEST_F(JointExpenseTest, LendingAndRepayingAreTransfers) {
   EXPECT_EQ(Balance(cash_), 4000);
 }
 
-TEST_F(JointExpenseTest, DebtAccountsAreOnlyForTransfersAndShares) {
+// ADR-0023 amendment (2026-12-21): Anna paid the whole dinner, 30.00 of it
+// is yours; and she took over a debt of 50.00 as your income.
+TEST_F(JointExpenseTest, APersonCanPayAnExpenseOrGetAnIncome) {
+  const Result<Operation> paid_by_anna = operation_service_.Post(
+      OperationDraft::Expense(Date(2026, 12, 9), anna_eur_.id, food_.id,
+                              Eur(3000), "Anna paid the dinner")
+          .value());
+  const Result<Operation> taken_over = operation_service_.Post(
+      OperationDraft::Income(Date(2026, 12, 10), anna_eur_.id, salary_.id,
+                             Eur(5000), "")
+          .value());
+
+  ASSERT_TRUE(paid_by_anna.has_value()) << paid_by_anna.error().message;
+  ASSERT_TRUE(taken_over.has_value()) << taken_over.error().message;
+  EXPECT_EQ(Balance(anna_eur_), 2000);  // -30.00 + 50.00: she owes you 20.00
+  EXPECT_EQ(CategoryTotal(food_), -3000);
+  EXPECT_EQ(CategoryTotal(salary_), 5000);
+}
+
+TEST_F(JointExpenseTest, DebtAccountsGetNoRefundsAndPayNoJointExpense) {
   const auto post = [&](const Result<OperationDraft>& draft) {
-    return CodeOf(operation_service_.Post(draft.value()));
+    return operation_service_.Post(draft.value());
   };
   const CategoryId food = food_.id;
   const auto date = Date(2026, 12, 9);
 
-  // A person's account cannot pay an expense, get an income or a refund.
-  EXPECT_EQ(
-      post(OperationDraft::Expense(date, anna_eur_.id, food, Eur(100), "")),
-      ErrorCode::kRuleViolation);
-  EXPECT_EQ(post(OperationDraft::Income(date, anna_eur_.id, salary_.id,
-                                        Eur(100), "")),
-            ErrorCode::kRuleViolation);
-  EXPECT_EQ(post(OperationDraft::Refund(date, anna_eur_.id, food, Eur(100), "",
-                                        std::nullopt)),
-            ErrorCode::kRuleViolation);
+  const Result<Operation> refund = post(OperationDraft::Refund(
+      date, anna_eur_.id, food, Eur(100), "", std::nullopt));
+  const Result<Operation> joint = post(OperationDraft::Expense(
+      date, anna_eur_.id, food, Eur(100), "",
+      {{.account_id = boris_eur_.id, .amount = Eur(50)}}));
   // A share goes to a person's account, not to one of yours.
-  EXPECT_EQ(post(OperationDraft::Expense(
-                date, card_.id, food, Eur(100), "",
-                {{.account_id = cash_.id, .amount = Eur(50)}})),
-            ErrorCode::kRuleViolation);
+  const Result<Operation> own_share = post(
+      OperationDraft::Expense(date, card_.id, food, Eur(100), "",
+                              {{.account_id = cash_.id, .amount = Eur(50)}}));
+
+  ASSERT_FALSE(refund.has_value());
+  EXPECT_EQ(refund.error().message,
+            "a refund goes to one of your own accounts, not to Anna's account "
+            "in EUR");
+  ASSERT_FALSE(joint.has_value());
+  EXPECT_EQ(joint.error().message,
+            "a joint expense is paid from one of your own accounts, not from "
+            "Anna's account in EUR");
+  EXPECT_EQ(CodeOf(own_share), ErrorCode::kRuleViolation);
   EXPECT_TRUE(operations_.List({})->empty());
 }
 

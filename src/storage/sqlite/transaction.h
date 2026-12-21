@@ -10,6 +10,12 @@ namespace mymoney::storage::sqlite {
 // Begin() and Commit() is stored together - or not at all. If the Transaction
 // is destroyed without a successful Commit() (an early error return), its
 // changes are rolled back.
+//
+// Transactions nest (ADR-0026): Begin() inside an open transaction starts a
+// savepoint. Its Commit() keeps its changes for the outer transaction, which
+// still decides whether they are stored; its rollback undoes only its own
+// changes. So a caller can run many repository calls - each with its own
+// Transaction - as one unit.
 class Transaction {
  public:
   // The database is not owned and must outlive the transaction.
@@ -24,11 +30,12 @@ class Transaction {
   [[nodiscard]] core::Status Commit();
 
  private:
-  explicit Transaction(Database* db) : db_(db) {}
+  Transaction(Database* db, bool nested) : db_(db), nested_(nested) {}
 
   void RollbackIfActive() noexcept;
 
   Database* db_;  // nullptr once committed or moved from
+  bool nested_;   // a savepoint inside an open transaction
 };
 
 }  // namespace mymoney::storage::sqlite
