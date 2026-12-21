@@ -9,6 +9,7 @@
 #include <chrono>
 #include <compare>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,11 @@ struct OneCAmount {
 
   friend auto operator<=>(const OneCAmount&, const OneCAmount&) = default;
 };
+
+// The amount in minor units of a currency with `digits` decimals; nullopt
+// if it has more decimals than that.
+[[nodiscard]] std::optional<std::int64_t> ToMinorUnits(OneCAmount amount,
+                                                       int digits);
 
 struct OneCCurrency {  // CatalogObject.Валюты
   OneCRef ref;

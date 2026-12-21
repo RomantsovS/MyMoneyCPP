@@ -25,9 +25,6 @@
 namespace mymoney::importer {
 namespace {
 
-// OneCAmount has two decimals.
-constexpr int kOneCDigits = 2;
-
 class DocumentWriter {
  public:
   DocumentWriter(const ImportedCatalogues& catalogues,
@@ -174,21 +171,16 @@ class DocumentWriter {
       }
       digits = minor_digits_.emplace(code, currency->minor_digits()).first;
     }
-    std::int64_t minor = amount.hundredths;
-    for (int i = kOneCDigits; i < digits->second; ++i) {
-      minor *= 10;
+    const std::optional<std::int64_t> minor =
+        ToMinorUnits(amount, digits->second);
+    if (!minor.has_value()) {
+      return core::MakeError(
+          core::ErrorCode::kInvalidArgument,
+          std::format("the amount {} has more decimals than {} has ({})",
+                      core::FormatAmount(amount.hundredths, 2), code.code(),
+                      digits->second));
     }
-    for (int i = digits->second; i < kOneCDigits; ++i) {
-      if (minor % 10 != 0) {
-        return core::MakeError(
-            core::ErrorCode::kInvalidArgument,
-            std::format("the amount {} has more decimals than {} has ({})",
-                        core::FormatAmount(amount.hundredths, kOneCDigits),
-                        code.code(), digits->second));
-      }
-      minor /= 10;
-    }
-    return core::Money(minor, code);
+    return core::Money(*minor, code);
   }
 
   const ImportedCatalogues* catalogues_;

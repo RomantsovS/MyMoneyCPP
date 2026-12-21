@@ -13,6 +13,8 @@ add_library(mymoney_importer STATIC
   import_report.h
   one_c_backup.cpp
   one_c_backup.h
+  register_check.cpp
+  register_check.h
   xml_reader.cpp
   xml_reader.h
 )

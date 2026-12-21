@@ -61,6 +61,7 @@ add_executable(mymoney_importer_tests
   importer/document_plan_test.cpp
   importer/import_report_test.cpp
   importer/one_c_backup_test.cpp
+  importer/register_check_test.cpp
   importer/xml_reader_test.cpp
 )
 target_include_directories(mymoney_importer_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")

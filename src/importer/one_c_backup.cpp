@@ -20,6 +20,21 @@
 #include "importer/xml_reader.h"
 
 namespace mymoney::importer {
+
+std::optional<std::int64_t> ToMinorUnits(OneCAmount amount, int digits) {
+  constexpr int kOneCDigits = 2;
+  std::int64_t minor = amount.hundredths;
+  for (int i = kOneCDigits; i < digits; ++i) {
+    minor *= 10;
+  }
+  for (int i = digits; i < kOneCDigits; ++i) {
+    if (minor % 10 != 0) {
+      return std::nullopt;
+    }
+    minor /= 10;
+  }
+  return minor;
+}
 namespace {
 
 constexpr std::string_view kEmptyRef = "00000000-0000-0000-0000-000000000000";
