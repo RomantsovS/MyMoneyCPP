@@ -19,3 +19,4 @@ CMakeLists.txt.user*
 # The old app's backups and import reports hold private financial data (ADR-0026)
 /BackUp*.xml
 *.import.txt
+*.before-import-*.sqlite

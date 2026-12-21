@@ -207,3 +207,63 @@ documents are listed in a report.
   app's report did not have.
 - Getting the imported database onto the phone needs the backup/restore of M9 (until then:
   `adb`, as on the emulators).
+
+## Amendment · 2026-12-21 — replacing a database that has data
+
+Found on the first runs of the command (M8, step 6): a database that is not empty was only
+refused, so the user had to find another file, and the message contradicted itself
+(*"the old app's backup is imported into a new database file"*, then *"Nothing was
+imported."*). Item 2 changes as follows; the rest of the decision stays.
+
+Decided with the user:
+
+1. **A database with data is replaced after a yes.** An empty database is imported into
+   without a question, as before. Otherwise the command lists what the database holds and
+   asks on the terminal:
+
+   ```
+   C:\Users\me\AppData\Local\MyMoney\mymoney.sqlite already has data:
+   12 accounts, 940 operations, 35 categories, 3 people, 2 labels, 4 currencies, 120 exchange rates.
+   Delete all of it and import the backup? [y/N]
+   ```
+
+   Only `y` or `yes` (in any case) goes on; anything else, an empty line included, ends with
+   *"Nothing was imported."* `--replace` answers yes in advance, for scripts and tests. With
+   no terminal on stdin and no `--replace`, the command does not wait for an answer; it
+   stops with what the database holds and what to do:
+   *"error: the database already has data (12 accounts, …): add --replace to delete it, or
+   import into a new file with --db FILE"*.
+   "Data" is any row the user could see: operations, accounts (debt accounts included),
+   categories and groups, people, labels, currencies, exchange rates, settings.
+
+2. **Everything is deleted**, so the result is the same as importing into a new file:
+   operations, accounts, categories, people, labels, currencies, exchange rates and settings.
+   The schema and its migrations stay. Deleting and importing run in **the same
+   transaction** (item 2): if the import fails, the old data is still there, unchanged.
+   Downloaded rates can be fetched again.
+
+3. **A copy is kept first (desktop).** Before deleting, the command writes a consistent copy
+   of the database (SQLite `VACUUM INTO`, which must run outside the transaction) next to it,
+   `<database>.before-import-YYYY-MM-DD-HHMMSS.sqlite`, and names it in its output; the user
+   deletes it once the import looks right. The time in the name means a second import never
+   overwrites the copy of the data before the first one. If the copy cannot be written,
+   nothing is deleted. If the import then fails, the copy is removed again: the database is
+   unchanged. No copy is made of an empty database or of `:memory:`. The copy holds private
+   data like the backup; `.gitignore` covers `*.before-import-*.sqlite`.
+
+4. **Messages say what happened and what to do.** *"is imported into a new database file"*
+   goes; a refusal names what the database holds and the two ways on (above). Every failure
+   still ends with *"Nothing was imported."*, which is now true of the copy too.
+
+5. **No hidden copies on Android.** The copy is a desktop rule: the CLI is desktop-only
+   (ADR-0010) and the app has no import. If the app gets an import page, it must not leave
+   copies in the app's private folder, where the user can neither see nor restore them; it
+   offers the backup of M9 (*"Back up first?"*) before replacing instead.
+
+**Code.** `core` and the importer do not change: `ImportOneCBackup` still requires an empty
+database, and the command empties it inside the same transaction first. `storage` gets the
+count of what a database holds, deleting all of it, and the copy (`VACUUM INTO`). The CLI
+context gets `confirm` - a yes/no question that `main` asks on stdin when it is a terminal
+and answers "no" otherwise - like `progress`. **Tests:** the question answered yes and no,
+`--replace`, no terminal without `--replace`, an empty database not asked about, the copy
+written and named, a failure that keeps the old data and removes the copy.

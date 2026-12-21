@@ -660,7 +660,8 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 
 ### M8 — Import from the old app
 - **Build:** `mymoney-cli import <backup.xml>` reads the old app's own backup file (no
-  exporter in 1C) into an empty database, all or nothing; a small hand-written XML reader;
+  exporter in 1C) into an empty database, all or nothing - or, after a yes (or
+  `--replace`), replaces a database that has data, keeping a copy of it; a small hand-written XML reader;
   a new pure C++ library `src/importer`. Every document is mapped by the old app's posting
   rules: level-3 categories merged into their parents, people, debts, joint expenses,
   refunds and labels; debt write-offs and opening balances in categories of their own; no
@@ -716,7 +717,7 @@ settings page (first setting: turning off the rate download on app start — ADR
 | D12 | How QML gets C++ objects | M4 | ☑ B, singletons created in `main` — [ADR-0016](adr/0016-first-ui-accounts.md) |
 | D13 | Backup strategy | M9 | ☐ |
 | D14 | Sync between devices | later | ☐ |
-| D15 | Import from the old app | M8 | ☑ the old app's backup XML into an empty database, one transaction; mapping by its posting rules; debt write-offs and opening balances in their own categories; the old registers replayed as the check — [ADR-0026](adr/0026-import-from-the-old-app.md) |
+| D15 | Import from the old app | M8 | ☑ the old app's backup XML into an empty database (or one replaced after a yes, a copy kept: amendment 2026-12-21), one transaction; mapping by its posting rules; debt write-offs and opening balances in their own categories; the old registers replayed as the check — [ADR-0026](adr/0026-import-from-the-old-app.md) |
 | D16 | Error handling | M1 | ☑ no exceptions, `std::expected` — [ADR-0008](adr/0008-google-cpp-style.md) |
 | D17 | Code style | M0 | ☑ Google C++ Style — [ADR-0008](adr/0008-google-cpp-style.md) |
 | D18 | Name, package ID, repo | M0 | ☑ [ADR-0005](adr/0005-android-package-id.md) |
