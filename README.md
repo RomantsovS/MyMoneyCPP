@@ -8,7 +8,7 @@ This is a personal learning project. Design comes first — see
 [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) and the decision records in
 [`docs/adr/`](docs/adr/).
 
-**Status:** M7f (income/expense report) built — on Android and the desktop the Qt
+**Status:** M8 (import from the old app) built — on Android and the desktop the Qt
 app shows accounts with balances and their total in a chosen currency, manages accounts,
 groups, categories and currencies, downloads exchange rates (ECB, CBR) or takes them by hand,
 enters expenses, income, transfers (between currencies from an amount and a rate, pre-filled
@@ -18,7 +18,9 @@ deletes operations in the journal. A People tab shows what each person owes you 
 them; lending and paying back are transfers to and from a person, and an expense can be
 split with people. Labels such as a trip mark operations across categories and accounts;
 the journal filters by one. A Report tab (and `report` in the CLI) shows income and
-expenses by category for a month, a year or a range, one currency at a time. 566 unit tests (456 without Qt), plus an adb
+expenses by category for a month, a year or a range, one currency at a time. `import` in the
+CLI brings in the full history of the old app and checks it against the old app's own
+registers. 618 unit tests (508 without Qt), plus an adb
 smoke test of the Android back navigation (`tools/android-back-test.ps1`).
 
 ## Project layout
@@ -233,6 +235,42 @@ Transfers are not income or expenses; a refund lowers its category in the month 
 A joint expense counts only your share. `--account`, `--category` (or a group), `--label`
 and `--currency` narrow it down, e.g. `report --label "Rome 2027"` for what a trip cost by
 category.
+
+### Import from the old app
+
+`import` reads the backup file of the old app (the 1C one this project replaces) into a new,
+empty database, all or nothing (ADR-0026):
+
+```
+mymoney-cli --db imported.sqlite import BackUp.xml
+```
+```
+Reading BackUp.xml ...
+Imported 1 000 of 2 400 documents (41%)
+Imported 2 000 of 2 400 documents (83%)
+Imported 2 400 of 2 400 documents (100%)
+Checking against the old app's registers ...
+Imported 2 400 documents of the old app as 2 390 operations.
+12 accounts (5 archived), 40 categories in 8 groups, 6 people, 9 labels.
+The balances and the report match the old app's registers.
+Report: imported.sqlite.import.txt
+  Catalogues changed: 7
+  Skipped (changes nothing): 4
+  Expense paid from a person's debt account: 3
+```
+
+Wallets become accounts (those no longer offered for any operation are archived), the
+category tree becomes groups and categories, people and labels are kept, and every document
+is mapped by the old app's own posting rules. The importer then replays the old app's
+registers from the same documents and compares every account's balance at every month end
+and the report month by month; a difference stops the import and nothing is saved. The
+progress lines go to stderr.
+
+The report (`<database>.import.txt`, or `--report FILE`) lists every document not imported
+one to one: skipped, turned into a refund, split, paid from a person's debt account, and
+the categories that were merged, split or renamed. It and the backup hold private data;
+`.gitignore` keeps `BackUp*.xml` and `*.import.txt` out of git. To import again, start from
+a new database file.
 
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and

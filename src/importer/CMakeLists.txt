@@ -11,6 +11,8 @@ add_library(mymoney_importer STATIC
   document_plan.h
   import_report.cpp
   import_report.h
+  import_service.cpp
+  import_service.h
   one_c_backup.cpp
   one_c_backup.h
   register_check.cpp

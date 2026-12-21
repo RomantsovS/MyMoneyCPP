@@ -6,12 +6,9 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <fstream>
-#include <ios>
 #include <iterator>
 #include <optional>
 #include <ranges>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -154,17 +151,6 @@ core::Result<std::int64_t> ParseUnits(std::optional<std::string_view> text) {
     return invalid();
   }
   return units;
-}
-
-core::Result<std::string> ReadFile(std::string_view path) {
-  const std::ifstream file{std::string(path), std::ios::binary};
-  if (!file) {
-    return core::MakeError(core::ErrorCode::kNotFound,
-                           std::format("cannot read the file '{}'", path));
-  }
-  std::ostringstream text;
-  text << file.rdbuf();
-  return std::move(text).str();
 }
 
 std::string Codes(const std::vector<core::CurrencyCode>& codes) {

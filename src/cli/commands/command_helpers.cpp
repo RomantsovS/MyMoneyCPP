@@ -6,8 +6,11 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <fstream>
+#include <ios>
 #include <optional>
 #include <source_location>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -302,6 +305,17 @@ std::string TextTable::Render() const {
     text += line + '\n';
   }
   return text;
+}
+
+core::Result<std::string> ReadFile(std::string_view path) {
+  const std::ifstream file{std::string(path), std::ios::binary};
+  if (!file) {
+    return core::MakeError(core::ErrorCode::kNotFound,
+                           std::format("cannot read the file '{}'", path));
+  }
+  std::ostringstream text;
+  text << file.rdbuf();
+  return std::move(text).str();
 }
 
 }  // namespace mymoney::cli::commands

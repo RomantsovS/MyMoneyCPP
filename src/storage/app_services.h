@@ -1,8 +1,11 @@
 #ifndef MYMONEY_STORAGE_APP_SERVICES_H_
 #define MYMONEY_STORAGE_APP_SERVICES_H_
 
+#include <expected>
+#include <functional>
 #include <utility>
 
+#include "core/error.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
@@ -24,6 +27,7 @@
 #include "core/services/refund_service.h"
 #include "core/services/report_service.h"
 #include "storage/sqlite/database.h"
+#include "storage/sqlite/transaction.h"
 #include "storage/sqlite_account_repository.h"
 #include "storage/sqlite_category_repository.h"
 #include "storage/sqlite_currency_repository.h"
@@ -74,6 +78,22 @@ class AppServices {
     return &rate_update_service_;
   }
   core::ConversionService* conversion_service() { return &conversion_service_; }
+
+  // Runs `work` as one transaction (ADR-0026): the repositories' own
+  // transactions become savepoints in it, and an error from `work` or from
+  // the commit undoes all of it.
+  [[nodiscard]] core::Status InTransaction(
+      const std::function<core::Status()>& work) {
+    core::Result<sqlite::Transaction> transaction =
+        sqlite::Transaction::Begin(db_);
+    if (!transaction) {
+      return std::unexpected(std::move(transaction).error());
+    }
+    if (core::Status status = work(); !status) {
+      return status;
+    }
+    return transaction->Commit();
+  }
 
  private:
   sqlite::Database db_;

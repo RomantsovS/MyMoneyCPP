@@ -672,6 +672,11 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   validating an import against an independent computation.
 - **Done when:** the full history since 2012 is in MyMoney, the replayed registers match
   every month, and today's balances match the old app.
+  ◐ Built (2026-12-21): the real backup imports in 19 s (Debug) into a new
+  database, and the replayed registers match every account at every month end and the
+  report every month. Documents that change nothing are skipped, the rest
+  become operations. Still
+  open: comparing today's balances with the old app.
 - **Decisions:** D15 ✔ — design in [ADR-0026](adr/0026-import-from-the-old-app.md).
 
 ### M9 — Ready for daily use on Android

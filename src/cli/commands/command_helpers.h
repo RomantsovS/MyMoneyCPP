@@ -108,6 +108,9 @@ OptionalDateOption(const CommandCall& call, std::string_view name);
 // Cyrillic name counts as many letters as it has, not twice as many bytes.
 [[nodiscard]] std::size_t DisplayWidth(std::string_view text);
 
+// The whole file, as bytes; kNotFound if it cannot be read.
+[[nodiscard]] core::Result<std::string> ReadFile(std::string_view path);
+
 // A plain text table: columns separated by two spaces, aligned by display
 // width, no trailing spaces. A column that is empty in every row is left out.
 class TextTable {

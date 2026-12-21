@@ -14,6 +14,7 @@ add_library(mymoney_cli_lib STATIC
   commands/command_helpers.cpp
   commands/command_helpers.h
   commands/commands.h
+  commands/import_commands.cpp
   commands/label_commands.cpp
   commands/operation_commands.cpp
   commands/people_commands.cpp
@@ -22,7 +23,8 @@ add_library(mymoney_cli_lib STATIC
 )
 add_library(mymoney::cli_lib ALIAS mymoney_cli_lib)
 target_include_directories(mymoney_cli_lib PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(mymoney_cli_lib PUBLIC mymoney::core mymoney::storage)
+target_link_libraries(mymoney_cli_lib
+  PUBLIC mymoney::core mymoney::storage mymoney::importer)
 mymoney_target_defaults(mymoney_cli_lib)
 
 add_executable(mymoney_cli main.cpp)

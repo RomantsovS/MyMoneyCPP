@@ -1,5 +1,6 @@
 #include "importer/register_check.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -326,6 +328,12 @@ class Checker {
         });
   }
 
+  // Debt accounts have no name (ADR-0023).
+  [[nodiscard]] static std::string DebtName(std::string_view person,
+                                            core::CurrencyCode currency) {
+    return std::format("debts of {} ({})", person, currency.code());
+  }
+
   [[nodiscard]] std::string PersonName(const OneCRef& person) const {
     for (const PlannedNamedItem& item : plan_->people) {
       if (item.ref == person) {
@@ -345,6 +353,17 @@ class Checker {
   // The imported wallets and every debt account, each with its expected
   // turnovers.
   [[nodiscard]] core::Result<std::vector<AccountCheck>> Accounts() {
+    std::vector<AccountCheck> accounts = Wallets();
+    core::Result<std::vector<core::Account>> debt_accounts =
+        repositories_->accounts->ListDebtAccounts();
+    if (!debt_accounts) {
+      return std::unexpected(std::move(debt_accounts).error());
+    }
+    AddDebts(*debt_accounts, accounts);
+    return accounts;
+  }
+
+  [[nodiscard]] std::vector<AccountCheck> Wallets() {
     std::vector<AccountCheck> accounts;
     for (const auto& [wallet, account] : imported_->accounts) {
       const auto expected = registers_->wallets.find(wallet);
@@ -366,11 +385,13 @@ class Checker {
             std::format("the old app's wallet {} has no account", wallet));
       }
     }
-    core::Result<std::vector<core::Account>> debt_accounts =
-        repositories_->accounts->ListDebtAccounts();
-    if (!debt_accounts) {
-      return std::unexpected(std::move(debt_accounts).error());
-    }
+    return accounts;
+  }
+
+  // The debts of each person and currency, and the debt accounts the old
+  // app has no debts for (they must stay at zero).
+  void AddDebts(const std::vector<core::Account>& debt_accounts,
+                std::vector<AccountCheck>& accounts) {
     std::set<core::AccountId> expected_debts;
     for (const auto& [key, turnovers] : registers_->debts) {
       const auto& [person, currency_ref] = key;
@@ -384,26 +405,28 @@ class Checker {
         continue;
       }
       AccountCheck check{
-          .name = std::format("debts of {}", PersonName(person)),
+          .name = DebtName(PersonName(person), currency->second),
           .id = std::nullopt,
           .currency = currency->second,
           .expected = &turnovers,
           .months_differ = nullptr,
       };
-      for (const core::Account& account : *debt_accounts) {
-        if (account.person_id == person_id->second &&
-            account.currency == currency->second) {
-          check.name = account.name;
-          check.id = account.id;
-          expected_debts.insert(account.id);
-        }
+      if (const auto found = std::ranges::find_if(
+              debt_accounts,
+              [&](const core::Account& account) {
+                return account.person_id == person_id->second &&
+                       account.currency == currency->second;
+              });
+          found != debt_accounts.end()) {
+        check.id = found->id;
+        expected_debts.insert(found->id);
       }
       accounts.push_back(std::move(check));
     }
-    for (const core::Account& account : *debt_accounts) {
+    for (const core::Account& account : debt_accounts) {
       if (!expected_debts.contains(account.id)) {
         accounts.push_back({
-            .name = account.name,
+            .name = DebtName(PersonNameOf(account), account.currency),
             .id = account.id,
             .currency = account.currency,
             .expected = nullptr,
@@ -411,7 +434,15 @@ class Checker {
         });
       }
     }
-    return accounts;
+  }
+
+  [[nodiscard]] std::string PersonNameOf(const core::Account& account) const {
+    for (const auto& [ref, id] : imported_->people) {
+      if (account.person_id == id) {
+        return PersonName(ref);
+      }
+    }
+    return "?";
   }
 
   core::Status CheckAccount(const AccountCheck& account) {

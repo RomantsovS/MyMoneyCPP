@@ -2,7 +2,11 @@
 #define MYMONEY_CLI_CONTEXT_H_
 
 #include <chrono>
+#include <functional>
+#include <string>
+#include <string_view>
 
+#include "core/error.h"
 #include "core/repositories/account_repository.h"
 #include "core/repositories/category_repository.h"
 #include "core/repositories/currency_repository.h"
@@ -54,6 +58,16 @@ struct Context {
 
   // "Today" for commands without --date; injected so tests are repeatable.
   std::chrono::year_month_day today;
+
+  // Runs `work` as one transaction, all or nothing (the import, ADR-0026).
+  std::function<core::Status(const std::function<core::Status()>&)>
+      in_transaction;
+  // Where a long command tells how far it is - main prints it on stderr;
+  // may be empty.
+  std::function<void(std::string_view)> progress;
+  // The database file, for files kept next to it (the import report); ""
+  // if unknown.
+  std::string database_path;
 };
 
 // A context for the services of `app`, which must outlive it.
@@ -80,6 +94,12 @@ inline Context MakeContext(storage::AppServices& app,
       .label_service = app.label_service(),
       .report_service = app.report_service(),
       .today = today,
+      .in_transaction =
+          [&app](const std::function<core::Status()>& work) {
+            return app.InTransaction(work);
+          },
+      .progress = {},
+      .database_path = {},
   };
 }
 

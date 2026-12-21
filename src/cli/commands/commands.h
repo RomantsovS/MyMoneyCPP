@@ -61,6 +61,9 @@ core::Result<std::string> Journal(Context& context, const CommandCall& call);
 core::Result<std::string> Report(Context& context, const CommandCall& call);
 core::Result<std::string> Balance(Context& context, const CommandCall& call);
 
+// The old app's backup (ADR-0026).
+core::Result<std::string> Import(Context& context, const CommandCall& call);
+
 }  // namespace mymoney::cli::commands
 
 #endif  // MYMONEY_CLI_COMMANDS_COMMANDS_H_

@@ -81,9 +81,11 @@ int main(int argc, char* argv[]) {
 
   const auto parsed = mymoney::cli::ParseArguments(arguments);
   if (!parsed) {
-    return Print({.exit_code = kExitUsage,
-                  .output = {},
-                  .error = std::format("error: {}\n", parsed.error().message)});
+    return Print({
+        .exit_code = kExitUsage,
+        .output = {},
+        .error = std::format("error: {}\n", parsed.error().message),
+    });
   }
 
   // --help and wrong usage are answered without touching the database.
@@ -104,6 +106,12 @@ int main(int argc, char* argv[]) {
   mymoney::storage::AppServices services(std::move(*db));
   mymoney::cli::Context context =
       mymoney::cli::MakeContext(services, mymoney::cli::LocalToday());
+  context.database_path = *path;
+  // A long command (the import) tells how far it is; stdout keeps only its
+  // result.
+  context.progress = [](std::string_view line) {
+    std::print(stderr, "{}\n", line);
+  };
   // Prepare() returned no finished result, so it holds the matched command.
   const auto* command = std::get_if<mymoney::cli::MatchedCommand>(&prepared);
   mymoney::core::Check(command != nullptr, "Prepare() returned nothing");

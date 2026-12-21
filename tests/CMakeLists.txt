@@ -60,6 +60,7 @@ add_executable(mymoney_importer_tests
   importer/document_import_test.cpp
   importer/document_plan_test.cpp
   importer/import_report_test.cpp
+  importer/import_service_test.cpp
   importer/one_c_backup_test.cpp
   importer/register_check_test.cpp
   importer/xml_reader_test.cpp
@@ -74,6 +75,7 @@ if(MYMONEY_BUILD_CLI)
   add_executable(mymoney_cli_tests
     cli/arguments_test.cpp
     cli/cli_test.cpp
+    cli/import_command_test.cpp
   )
   target_include_directories(mymoney_cli_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
   target_link_libraries(mymoney_cli_tests PRIVATE mymoney::cli_lib GTest::gmock_main)
