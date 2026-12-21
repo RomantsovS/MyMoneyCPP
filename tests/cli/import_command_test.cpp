@@ -1,6 +1,7 @@
 // The import command (ADR-0026): progress, summary, report file, and all or
 // nothing in a real SQLite database.
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -66,12 +67,22 @@ class ImportCommandTest : public ::testing::Test {
     return text.str();
   }
 
+  void AddSomeData() {
+    Ok({"currency", "add", "RUB", "--digits", "2"});
+    Ok({"account", "add", "Card", "--currency", "RUB"});
+  }
+
   storage::AppServices services_{storage::OpenStorage(":memory:").value()};
   Context context_ = MakeContext(services_, core::test::Date(2026, 12, 21));
   std::vector<std::string> progress_;
 };
 
 TEST_F(ImportCommandTest, ImportsTheBackupAndWritesTheReport) {
+  // An empty database is imported into without a question.
+  context_.confirm = [](std::string_view /*question*/) {
+    ADD_FAILURE() << "an empty database must not be asked about";
+    return false;
+  };
   const std::string backup = WriteBackup(importer::test::SimpleBackup());
   const std::string report = TempPath("old.import.txt");
 
@@ -102,43 +113,107 @@ TEST_F(ImportCommandTest, PutsTheReportNextToTheDatabase) {
   EXPECT_TRUE(std::filesystem::exists(report));
 }
 
-TEST_F(ImportCommandTest, RefusesADatabaseThatIsNotEmpty) {
-  Ok({"currency", "add", "RUB", "--digits", "2"});
-  Ok({"account", "add", "Card", "--currency", "RUB"});
+// Without a terminal nobody can answer: a database with data is refused
+// unless --replace says yes in advance (ADR-0026 amendment).
+TEST_F(ImportCommandTest, WithoutATerminalADatabaseWithDataIsRefused) {
+  AddSomeData();
   const std::string report = TempPath("refused.import.txt");
 
   EXPECT_EQ(Error({"import", WriteBackup(importer::test::SimpleBackup()),
                    "--report", report}),
-            "error: the database is not empty: the old app's backup is "
-            "imported into a new database file\n"
+            "error: the database already has data (1 account, 1 currency): "
+            "add --replace to delete it, or import into a new file with --db "
+            "FILE\n"
             "Nothing was imported.\n");
   EXPECT_FALSE(std::filesystem::exists(report));
+  EXPECT_TRUE(services_.accounts()->GetByName("Card"));
 }
 
-// The catalogues are written before the expense fails: one transaction
-// takes them back (ADR-0026, item 2).
-TEST_F(ImportCommandTest, AFailureLeavesTheDatabaseAsItWas) {
-  // Rubles without decimals: the expense of 1 234.50 cannot be stored.
-  Ok({"currency", "add", "RUB", "--digits", "0"});
-  const std::string report = TempPath("failed.import.txt");
-  const std::string no_people = Ok({"people"});
-  const std::string no_categories = Ok({"category", "list"});
-  const std::string no_labels = Ok({"labels"});
+TEST_F(ImportCommandTest, AsksBeforeReplacingAndANoKeepsTheData) {
+  AddSomeData();
+  std::vector<std::string> questions;
+  context_.confirm = [&](std::string_view question) {
+    questions.emplace_back(question);
+    return false;
+  };
 
-  EXPECT_EQ(Error({"import", WriteBackup(importer::test::SimpleBackup()),
-                   "--report", report}),
-            "error: importing 2020-03-10 Расход 1234.50 RUB 'Карта' @Анна "
-            "«Обед & кофе»: the amount 1234.50 has more decimals than RUB has "
-            "(0)\n"
+  EXPECT_EQ(Ok({"import", WriteBackup(importer::test::SimpleBackup()),
+                "--report", TempPath("declined.import.txt")}),
             "Nothing was imported.\n");
-  EXPECT_EQ(Ok({"account", "list"}),
-            "No accounts yet. Add one with 'account add'.\n");
-  EXPECT_EQ(Ok({"people"}), no_people);
-  EXPECT_EQ(Ok({"category", "list"}), no_categories);
-  EXPECT_EQ(Ok({"labels"}), no_labels);
-  EXPECT_FALSE(std::filesystem::exists(report));
+  EXPECT_EQ(questions, (std::vector<std::string>{
+                           "The database already has data:\n"
+                           "1 account, 1 currency.\n"
+                           "Delete all of it and import the backup? [y/N] ",
+                       }));
+  EXPECT_TRUE(services_.accounts()->GetByName("Card"));
+}
+
+TEST_F(ImportCommandTest, AYesReplacesTheDataAndKeepsACopy) {
+  AddSomeData();
+  context_.database_path = TempPath("replaced.sqlite");
+  context_.now = std::chrono::local_days(core::test::Date(2026, 12, 21)) +
+                 std::chrono::hours(15) + std::chrono::minutes(30) +
+                 std::chrono::seconds(5);
+  const std::string copy =
+      TempPath("replaced.sqlite.before-import-2026-12-21-153005.sqlite");
+  context_.confirm = [](std::string_view /*question*/) { return true; };
+
+  const std::string output = Ok({
+      "import",
+      WriteBackup(importer::test::SimpleBackup()),
+      "--report",
+      TempPath("replaced.import.txt"),
+  });
+  EXPECT_TRUE(
+      output.ends_with("The data that was there before is in " + copy + "\n"))
+      << output;
+  EXPECT_FALSE(services_.accounts()->GetByName("Card"));
+  EXPECT_EQ(Ok({"balance", "Карта"}), "Карта  8765.50 RUB\n");
+  // The copy holds the data as it was.
+  storage::AppServices before(storage::OpenStorage(copy).value());
+  EXPECT_TRUE(before.accounts()->GetByName("Card"));
+  EXPECT_FALSE(before.accounts()->GetByName("Карта"));
+}
+
+TEST_F(ImportCommandTest, ReplaceAnswersYesInAdvance) {
+  AddSomeData();
+  context_.confirm = [](std::string_view /*question*/) {
+    ADD_FAILURE() << "--replace must not ask";
+    return false;
+  };
+
+  const std::string output = Ok({
+      "import",
+      WriteBackup(importer::test::SimpleBackup()),
+      "--report",
+      TempPath("replace.import.txt"),
+      "--replace",
+  });
+  // A database without a file (":memory:" here) gets no copy.
+  EXPECT_EQ(output.find("before"), std::string::npos) << output;
+  EXPECT_EQ(Ok({"balance", "Карта"}), "Карта  8765.50 RUB\n");
+}
+
+// The report cannot be written after everything else is: one transaction
+// takes the deletion and the import back, and the copy goes too.
+TEST_F(ImportCommandTest, AFailureLeavesTheDatabaseAsItWas) {
+  AddSomeData();
+  context_.database_path = TempPath("failed.sqlite");
+  const std::string copy =
+      TempPath("failed.sqlite.before-import-1970-01-01-000000.sqlite");
+  const std::string report =
+      ::testing::TempDir() + "no-such-folder/failed.import.txt";
+
+  EXPECT_EQ(
+      Error({"import", WriteBackup(importer::test::SimpleBackup()), "--report",
+             report, "--replace"}),
+      "error: cannot write the file '" + report + "'\nNothing was imported.\n");
+  EXPECT_TRUE(services_.accounts()->GetByName("Card"));
+  EXPECT_FALSE(services_.accounts()->GetByName("Карта"));
+  EXPECT_EQ(services_.Contents()->currencies, 1);
+  EXPECT_FALSE(std::filesystem::exists(copy));
   // The database is usable afterwards.
-  Ok({"account", "add", "Card", "--currency", "RUB"});
+  Ok({"account", "add", "Cash", "--currency", "RUB"});
 }
 
 }  // namespace

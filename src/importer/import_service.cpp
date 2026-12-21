@@ -44,8 +44,8 @@ core::Status RequireEmpty(const ImportTarget& target) {
     if (*has_any) {
       return core::MakeError(
           core::ErrorCode::kRuleViolation,
-          "the database is not empty: the old app's backup is imported "
-          "into a new database file");
+          "the database already has data: the import needs an empty "
+          "database");
     }
   }
   return {};

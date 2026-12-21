@@ -59,9 +59,14 @@ struct Context {
   // "Today" for commands without --date; injected so tests are repeatable.
   std::chrono::year_month_day today;
 
-  // Runs `work` as one transaction, all or nothing (the import, ADR-0026).
-  std::function<core::Status(const std::function<core::Status()>&)>
-      in_transaction;
+  // The database itself: one transaction for a whole command, what it
+  // holds, emptying and copying it (the import, ADR-0026).
+  storage::AppServices* app;
+  // Asks the user a yes/no question on the terminal - main reads the answer
+  // from stdin. Empty when stdin is not a terminal: nobody can answer.
+  std::function<bool(std::string_view question)> confirm;
+  // The local date and time, for file names (the import's copy).
+  std::chrono::local_seconds now;
   // Where a long command tells how far it is - main prints it on stderr;
   // may be empty.
   std::function<void(std::string_view)> progress;
@@ -94,10 +99,9 @@ inline Context MakeContext(storage::AppServices& app,
       .label_service = app.label_service(),
       .report_service = app.report_service(),
       .today = today,
-      .in_transaction =
-          [&app](const std::function<core::Status()>& work) {
-            return app.InTransaction(work);
-          },
+      .app = &app,
+      .confirm = {},
+      .now = {},
       .progress = {},
       .database_path = {},
   };

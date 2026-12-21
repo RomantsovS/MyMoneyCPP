@@ -107,6 +107,10 @@ int main(int argc, char* argv[]) {
   mymoney::cli::Context context =
       mymoney::cli::MakeContext(services, mymoney::cli::LocalToday());
   context.database_path = *path;
+  context.now = mymoney::cli::LocalNow();
+  if (mymoney::cli::StdinIsTerminal()) {
+    context.confirm = mymoney::cli::AskOnTerminal;
+  }
   // A long command (the import) tells how far it is; stdout keeps only its
   // result.
   context.progress = [](std::string_view line) {

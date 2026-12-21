@@ -71,7 +71,7 @@ constexpr std::array<std::string_view, 3> kRateSetOptions{
     "date",
 };
 constexpr std::array<std::string_view, 1> kQuote{"quote"};
-constexpr std::array<std::string_view, 1> kReport{"report"};
+constexpr std::array<std::string_view, 2> kImportOptions{"report", "replace"};
 
 // clang-format off
 const std::array<CommandSpec, 30> kCommands{{
@@ -235,10 +235,10 @@ const std::array<CommandSpec, 30> kCommands{{
      .min_arguments = 0, .max_arguments = 1,
      .options = kBalanceOptions, .required_options = kNone,
      .handler = commands::Balance},
-    {.name = "import", .usage = "<backup.xml> [--report FILE]",
-     .description = "Import the old app's backup into a new, empty database (report: <database>.import.txt)",
+    {.name = "import", .usage = "<backup.xml> [--report FILE] [--replace]",
+     .description = "Import the old app's backup (report: <database>.import.txt); asks before replacing data, --replace: without asking",
      .min_arguments = 1, .max_arguments = 1,
-     .options = kReport, .required_options = kNone,
+     .options = kImportOptions, .required_options = kNone,
      .handler = commands::Import},
 }};
 // clang-format on

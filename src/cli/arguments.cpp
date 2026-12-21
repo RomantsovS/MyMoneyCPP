@@ -16,7 +16,7 @@ namespace {
 
 constexpr std::string_view kOptionPrefix = "--";
 // The options that take no value: --help, and --all of 'labels' (ADR-0024).
-constexpr std::array<std::string_view, 2> kFlags{"help", "all"};
+constexpr std::array<std::string_view, 3> kFlags{"help", "all", "replace"};
 
 }  // namespace
 
@@ -53,6 +53,22 @@ core::Result<ParsedArguments> ParseArguments(
     parsed.options.emplace(std::string(name), std::string(value));
   }
   return parsed;
+}
+
+bool IsYes(std::string_view answer) {
+  constexpr std::string_view kSpace = " \t\r\n";
+  const std::size_t first = answer.find_first_not_of(kSpace);
+  if (first == std::string_view::npos) {
+    return false;
+  }
+  std::string word(
+      answer.substr(first, answer.find_last_not_of(kSpace) - first + 1));
+  for (char& letter : word) {
+    if (letter >= 'A' && letter <= 'Z') {
+      letter = static_cast<char>(letter - 'A' + 'a');
+    }
+  }
+  return word == "y" || word == "yes";
 }
 
 }  // namespace mymoney::cli

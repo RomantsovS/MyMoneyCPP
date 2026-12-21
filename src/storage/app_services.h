@@ -3,6 +3,7 @@
 
 #include <expected>
 #include <functional>
+#include <string>
 #include <utility>
 
 #include "core/error.h"
@@ -26,6 +27,7 @@
 #include "core/services/rate_update_service.h"
 #include "core/services/refund_service.h"
 #include "core/services/report_service.h"
+#include "storage/database_contents.h"
 #include "storage/sqlite/database.h"
 #include "storage/sqlite/transaction.h"
 #include "storage/sqlite_account_repository.h"
@@ -93,6 +95,18 @@ class AppServices {
       return status;
     }
     return transaction->Commit();
+  }
+
+  // Replacing the database's data (ADR-0026 amendment): see
+  // storage/database_contents.h.
+  [[nodiscard]] core::Result<DatabaseContents> Contents() {
+    return CountContents(db_);
+  }
+  [[nodiscard]] core::Status DeleteAllData() {
+    return storage::DeleteAllData(db_);
+  }
+  [[nodiscard]] core::Status CopyTo(const std::string& path) {
+    return CopyDatabase(db_, path);
   }
 
  private:

@@ -20,7 +20,7 @@ split with people. Labels such as a trip mark operations across categories and a
 the journal filters by one. A Report tab (and `report` in the CLI) shows income and
 expenses by category for a month, a year or a range, one currency at a time. `import` in the
 CLI brings in the full history of the old app and checks it against the old app's own
-registers. 618 unit tests (508 without Qt), plus an adb
+registers. 626 unit tests (516 without Qt), plus an adb
 smoke test of the Android back navigation (`tools/android-back-test.ps1`).
 
 ## Project layout
@@ -238,8 +238,8 @@ category.
 
 ### Import from the old app
 
-`import` reads the backup file of the old app (the 1C one this project replaces) into a new,
-empty database, all or nothing (ADR-0026):
+`import` reads the backup file of the old app (the 1C one this project replaces) into the
+database, all or nothing (ADR-0026):
 
 ```
 mymoney-cli --db imported.sqlite import BackUp.xml
@@ -269,8 +269,22 @@ progress lines go to stderr.
 The report (`<database>.import.txt`, or `--report FILE`) lists every document not imported
 one to one: skipped, turned into a refund, split, paid from a person's debt account, and
 the categories that were merged, split or renamed. It and the backup hold private data;
-`.gitignore` keeps `BackUp*.xml` and `*.import.txt` out of git. To import again, start from
-a new database file.
+`.gitignore` keeps `BackUp*.xml` and `*.import.txt` out of git.
+
+A database that already has data is replaced, after a yes (ADR-0026 amendment):
+
+```
+mymoney.sqlite already has data:
+12 accounts, 940 operations, 35 categories, 3 people, 2 labels, 4 currencies.
+Delete all of it and import the backup? [y/N]
+```
+
+Everything in it is deleted, rates and settings too, in the same transaction as the import:
+if the import fails, the data is still there. Before that, the data is copied to
+`<database>.before-import-<date>-<time>.sqlite` next to it; the output names the file, and
+you delete it once the import looks right. `--replace` answers yes in advance. Without a
+terminal (a script, a pipe) and without `--replace`, the command refuses and says what the
+database holds.
 
 `mymoney-cli --help` lists all commands. Accounts and categories are referred to by name
 (names are unique). The database is `%LOCALAPPDATA%\MyMoney\mymoney.sqlite` on Windows and

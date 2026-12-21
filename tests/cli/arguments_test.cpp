@@ -74,5 +74,25 @@ TEST(ParseArgumentsTest, AllIsAFlagToo) {
   EXPECT_EQ(parsed->options, (Options{{"all", ""}}));
 }
 
+TEST(ParseArgumentsTest, ReplaceIsAFlagToo) {
+  const auto parsed = Parse({"import", "old.xml", "--replace"});
+
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  EXPECT_EQ(parsed->options, (Options{{"replace", ""}}));
+}
+
+TEST(IsYesTest, OnlyYOrYesInAnyCaseIsYes) {
+  EXPECT_TRUE(IsYes("y"));
+  EXPECT_TRUE(IsYes("Y"));
+  EXPECT_TRUE(IsYes("yes"));
+  EXPECT_TRUE(IsYes(" YeS \r\n"));
+  EXPECT_FALSE(IsYes(""));
+  EXPECT_FALSE(IsYes("\n"));
+  EXPECT_FALSE(IsYes("n"));
+  EXPECT_FALSE(IsYes("no"));
+  EXPECT_FALSE(IsYes("yes please"));
+  EXPECT_FALSE(IsYes("да"));
+}
+
 }  // namespace
 }  // namespace mymoney::cli

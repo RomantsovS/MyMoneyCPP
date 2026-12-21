@@ -39,6 +39,8 @@ add_library(mymoney_storage STATIC
   sqlite_person_repository.h
   sqlite_setting_repository.cpp
   sqlite_setting_repository.h
+  database_contents.cpp
+  database_contents.h
   storage.cpp
   storage.h
   text_mapping.cpp

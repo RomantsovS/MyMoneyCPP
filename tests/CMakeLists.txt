@@ -42,6 +42,7 @@ gtest_discover_tests(mymoney_core_tests)
 
 # --- storage ------------------------------------------------------------------
 add_executable(mymoney_storage_tests
+  storage/database_contents_test.cpp
   storage/migrations_test.cpp
   storage/repository_contract_test.cpp
   storage/sqlite_wrapper_test.cpp

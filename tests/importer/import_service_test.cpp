@@ -102,8 +102,8 @@ TEST_F(ImportServiceTest, RefusesADatabaseThatIsNotEmpty) {
   ASSERT_FALSE(summary);
   EXPECT_EQ(summary.error().code, core::ErrorCode::kRuleViolation);
   EXPECT_EQ(summary.error().message,
-            "the database is not empty: the old app's backup is imported "
-            "into a new database file");
+            "the database already has data: the import needs an empty "
+            "database");
   EXPECT_EQ(checks_, 0);
 }
 
