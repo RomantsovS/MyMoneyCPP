@@ -77,7 +77,7 @@ struct OneCNamedItem {
 // A document's Date: the day, and the time of day that orders the documents
 // of one day.
 struct OneCDateTime {
-  std::chrono::year_month_day date;
+  std::chrono::year_month_day date{};
   std::chrono::seconds time{0};
 
   friend auto operator<=>(const OneCDateTime&, const OneCDateTime&) = default;

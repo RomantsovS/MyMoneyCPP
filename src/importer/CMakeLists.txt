@@ -1,6 +1,10 @@
 # mymoney_importer: import from the old 1C app's backup (ADR-0026), pure C++23.
 
 add_library(mymoney_importer STATIC
+  catalogue_import.cpp
+  catalogue_import.h
+  catalogue_plan.cpp
+  catalogue_plan.h
   one_c_backup.cpp
   one_c_backup.h
   xml_reader.cpp
