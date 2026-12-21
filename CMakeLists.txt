@@ -34,6 +34,7 @@ include(Dependencies)
 # not depend on Qt (ADR-0002).
 add_subdirectory(src/core)
 add_subdirectory(src/storage)
+add_subdirectory(src/importer)
 
 if(MYMONEY_BUILD_CLI)
   add_subdirectory(src/cli)

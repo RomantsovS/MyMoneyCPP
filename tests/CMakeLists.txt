@@ -53,6 +53,16 @@ target_link_libraries(mymoney_storage_tests PRIVATE mymoney::storage GTest::gmoc
 mymoney_target_defaults(mymoney_storage_tests)
 gtest_discover_tests(mymoney_storage_tests)
 
+# --- importer -----------------------------------------------------------------
+add_executable(mymoney_importer_tests
+  importer/one_c_backup_test.cpp
+  importer/xml_reader_test.cpp
+)
+target_include_directories(mymoney_importer_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+target_link_libraries(mymoney_importer_tests PRIVATE mymoney::importer GTest::gmock_main)
+mymoney_target_defaults(mymoney_importer_tests)
+gtest_discover_tests(mymoney_importer_tests)
+
 # --- cli ----------------------------------------------------------------------
 if(MYMONEY_BUILD_CLI)
   add_executable(mymoney_cli_tests
