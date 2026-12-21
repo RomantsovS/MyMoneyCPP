@@ -145,3 +145,26 @@ account, as in the old app.
 - People's balances are ordinary account balances, so the balance service, the rate
   conversion and the journal work for them unchanged.
 - A refund of a joint expense takes a refund and transfers until split refunds exist.
+
+## Amendment · 2026-12-21 — a debt account may pay an expense or receive an income
+
+Found while designing the import (M8, ADR-0026): the old app records what decision 4 and the
+alternative *"an expense paid by a friend"* left out. Some joint expenses
+were paid entirely by the other person (your share is an expense, and you owe them); some
+debt write-offs and credits carry a category, so 1C counts them as an expense or an income
+although no wallet changes; and an expense can be paid by writing off what a person owes.
+Without this, the import could not keep those balances and the report.
+
+Decided with the user: **a debt account may be the account of an expense or of an income.**
+
+- An expense from a debt account: the person paid for you (or you write off what they owed
+  you as a cost). `Anna · EUR −30.00 Food`: your *Food* is 30.00, and Anna's balance goes
+  down by 30 - you owe her 30 more, or she owes you 30 less. Such an expense has **no shares**.
+- An income on a debt account: `Anna · EUR +50.00 Gifts` - she owes you 50 more.
+- Refunds still go to your own accounts, and the payer of an expense with shares is still
+  one of your own accounts.
+- `OperationService` relaxes the account rule of decision 4 for these two cases; the
+  journal and the People tab show them like any operation of the debt account; a debt
+  account never causes a balance warning (decision 2).
+- The core and the CLI allow it now (the import needs it). The operation form in the app
+  does not offer a person's account as the payer yet; that can come later.

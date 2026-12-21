@@ -15,3 +15,7 @@ CMakeLists.txt.user*
 # Visual Studio / VS Code local state
 /.vs/
 /.vscode/
+
+# The old app's backups and import reports hold private financial data (ADR-0026)
+/BackUp*.xml
+*.import.txt

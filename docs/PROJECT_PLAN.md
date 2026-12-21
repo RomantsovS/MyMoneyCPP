@@ -181,7 +181,8 @@ their unit tests build without Qt; only `mymoney_ui_tests` needs Qt (ADR-0016).
 |---|---|---|---|
 | **core** | value types (`Money`, `CurrencyCode`), entities, business rules (operation shapes, category depth, archived accounts), repository *interfaces*, services (posting, balances, reports, conversion) | SQL, Qt, file paths, I/O | GoogleTest with in-memory fake repositories |
 | **storage** | SQLite C++ wrapper (connection, statements, transactions), repository implementations, migrations | business rules, Qt | GoogleTest against SQLite `:memory:` |
-| **cli** | command parsing, text output, 1C import command | business rules, SQL | GoogleTest for parsing; manual use |
+| **importer** | reading the old app's backup XML, mapping its documents to drafts by its posting rules, the register replay check (ADR-0026) | SQL, Qt, file paths | GoogleTest with synthetic XML and the in-memory fakes |
+| **cli** | command parsing, text output, the import command | business rules, SQL | GoogleTest for parsing; manual use |
 | **ui** | QML; C++ list models and form controllers that call services; thin transports for `core` (the rate download with Qt Network, ADR-0020) | SQL, business rules | `mymoney_ui_tests` (ADR-0016) |
 | **app** | `main()`: open DB, create services, start QML engine | anything else | — |
 
@@ -367,6 +368,8 @@ MyMoney/
 │   │   ├── migrations/       # 0001_initial.sql, …
 │   │   └── sqlite_account_repository.h / .cpp …
 │   │
+│   ├── importer/             # mymoney_importer (static lib) — pure C++23: the old app's backup (M8)
+│   │
 │   ├── cli/                  # mymoney_cli (executable "mymoney-cli") — pure C++23
 │   │   ├── CMakeLists.txt
 │   │   ├── main.cpp          # composition root
@@ -392,6 +395,7 @@ MyMoney/
     ├── CMakeLists.txt
     ├── core/                 # mymoney_core_tests: version_test.cpp, money_test.cpp …
     ├── storage/              # mymoney_storage_tests: SQLite ":memory:"
+    ├── importer/             # mymoney_importer_tests: synthetic backup XML
     ├── cli/                  # mymoney_cli_tests
     └── ui/                   # mymoney_ui_tests: Qt models and editors (needs Qt)
 ```
@@ -655,12 +659,20 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
 - **Decisions:** D33 ✔ — design in [ADR-0025](adr/0025-income-expense-report.md).
 
 ### M8 — Import from the old app
-- **Build:** export from the 1C app; `mymoney_cli import` command; level-3 categories merged
-  into their parents; exchange rates imported if available; people, debts, joint expenses
-  and labels.
-- **Learn:** JSON/CSV parsing, ID mapping, idempotent import, data validation.
-- **Done when:** the full history since 2012 is in MyMoney and the balances match.
-- **Decisions:** D15.
+- **Build:** `mymoney-cli import <backup.xml>` reads the old app's own backup file (no
+  exporter in 1C) into an empty database, all or nothing; a small hand-written XML reader;
+  a new pure C++ library `src/importer`. Every document is mapped by the old app's posting
+  rules: level-3 categories merged into their parents, people, debts, joint expenses,
+  refunds and labels; debt write-offs and opening balances in categories of their own; no
+  exchange rates (the backup has none). A debt account may pay an expense or receive an
+  income (ADR-0023 amendment). The importer replays the old registers and compares every
+  account's balance and the report month by month; skipped and changed documents go to an
+  import report; progress in percent.
+- **Learn:** XML parsing, mapping one data model onto another, nested transactions,
+  validating an import against an independent computation.
+- **Done when:** the full history since 2012 is in MyMoney, the replayed registers match
+  every month, and today's balances match the old app.
+- **Decisions:** D15 ✔ — design in [ADR-0026](adr/0026-import-from-the-old-app.md).
 
 ### M9 — Ready for daily use on Android
 - **Build:** backup/restore of the DB file, app icon, signed release APK on the phone.
@@ -699,7 +711,7 @@ settings page (first setting: turning off the rate download on app start — ADR
 | D12 | How QML gets C++ objects | M4 | ☑ B, singletons created in `main` — [ADR-0016](adr/0016-first-ui-accounts.md) |
 | D13 | Backup strategy | M9 | ☐ |
 | D14 | Sync between devices | later | ☐ |
-| D15 | Import format and details | M8 | ◐ in M8; level-3 categories merged into parents |
+| D15 | Import from the old app | M8 | ☑ the old app's backup XML into an empty database, one transaction; mapping by its posting rules; debt write-offs and opening balances in their own categories; the old registers replayed as the check — [ADR-0026](adr/0026-import-from-the-old-app.md) |
 | D16 | Error handling | M1 | ☑ no exceptions, `std::expected` — [ADR-0008](adr/0008-google-cpp-style.md) |
 | D17 | Code style | M0 | ☑ Google C++ Style — [ADR-0008](adr/0008-google-cpp-style.md) |
 | D18 | Name, package ID, repo | M0 | ☑ [ADR-0005](adr/0005-android-package-id.md) |
@@ -725,15 +737,13 @@ Only what is still open. Decided items are in the table above, with the reasons 
 
 **D13 — Backup (before M9).** Manual export of the DB file via the Android share sheet, and
 import back. Android deletes app data on uninstall, so this must exist before daily use.
+Wished for (2026-12-21): a backup/restore page with a progress indicator and percentage, as
+in the old app; comparing two backups, or the current data with a backup (what was added,
+removed or changed, and the balance differences).
 
 **D14 — Sync between devices (later).** Copy the DB file manually; export/import of changes;
 a small server. The ids are INTEGER (D4, ADR-0012); merging data from two devices would need
 an extra `uuid` column.
-
-**D15 — Import from the 1C app (M8).** Export format (JSON is probably the easiest to write
-in 1C), exchange-rate history (RUB-quoted, onto ADR-0020's EUR-rooted chains), mapping the old debt operations and joint expenses onto debt
-accounts (D31). Already decided: level-3 categories are merged into their parents
-(ADR-0006); labels are imported into the label catalogue (D32).
 
 **D19 — UI language (later).** The UI is English with every string in `qsTr()` (ADR-0016).
 Open: when to add the Russian translation (Qt Linguist), and how the core's English error
