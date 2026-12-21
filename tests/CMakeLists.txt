@@ -57,6 +57,9 @@ gtest_discover_tests(mymoney_storage_tests)
 add_executable(mymoney_importer_tests
   importer/catalogue_import_test.cpp
   importer/catalogue_plan_test.cpp
+  importer/document_import_test.cpp
+  importer/document_plan_test.cpp
+  importer/import_report_test.cpp
   importer/one_c_backup_test.cpp
   importer/xml_reader_test.cpp
 )

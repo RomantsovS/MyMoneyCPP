@@ -5,6 +5,12 @@ add_library(mymoney_importer STATIC
   catalogue_import.h
   catalogue_plan.cpp
   catalogue_plan.h
+  document_import.cpp
+  document_import.h
+  document_plan.cpp
+  document_plan.h
+  import_report.cpp
+  import_report.h
   one_c_backup.cpp
   one_c_backup.h
   xml_reader.cpp
