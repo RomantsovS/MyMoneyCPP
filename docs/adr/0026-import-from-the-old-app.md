@@ -267,3 +267,29 @@ context gets `confirm` - a yes/no question that `main` asks on stdin when it is 
 and answers "no" otherwise - like `progress`. **Tests:** the question answered yes and no,
 `--replace`, no terminal without `--replace`, an empty database not asked about, the copy
 written and named, a failure that keeps the old data and removes the copy.
+
+## Amendment · 2026-12-25 — debts are netted across labels
+
+Found when the user compared the balances after importing a fresh backup. Every account
+matched, but the old app can hold several separate debts with one person, each under its own
+label, where MyMoney shows one net debt.
+
+The cause is in the decision itself: `Долги` has a label dimension, a debt account has none
+(ADR-0023), and the check of item 9 sums the labels on both sides, so it cannot see the
+difference. The person's total is right. The operations keep their labels, but filtering by
+a label does not give the old app's debt for it: the skipped Взаимозачет documents, which
+move a debt between labels, are not in MyMoney.
+
+Decided with the user: **it stays so.** One balance per person and currency, and an
+operation may still have several labels (ADR-0024).
+
+Alternatives considered:
+
+- **A second person for the separate debt** (*"Anna (loan)"*), chosen with an import option.
+  No change to the model, and Взаимозачет becomes a transfer between the two. Not needed
+  now. It can still be done by hand, with a transfer for the balance; the old operations
+  would stay under the first person.
+- **Several named debts per person.** A migration and changes to the People tab, the account
+  pickers and the CLI, for one case.
+- **Debts split by label, as in 1C.** An operation can have several labels, so an amount
+  would not belong to exactly one debt, and every trip label would become a debt of its own.

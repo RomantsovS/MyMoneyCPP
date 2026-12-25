@@ -8,7 +8,7 @@ This is a personal learning project. Design comes first — see
 [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) and the decision records in
 [`docs/adr/`](docs/adr/).
 
-**Status:** M8 (import from the old app) built — on Android and the desktop the Qt
+**Status:** M8 (import from the old app) done — on Android and the desktop the Qt
 app shows accounts with balances and their total in a chosen currency, manages accounts,
 groups, categories and currencies, downloads exchange rates (ECB, CBR) or takes them by hand,
 enters expenses, income, transfers (between currencies from an amount and a rate, pre-filled

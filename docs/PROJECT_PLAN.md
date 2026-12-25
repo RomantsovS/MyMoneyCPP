@@ -658,7 +658,7 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   both emulators. Still open: the comparison with a month in the old app.
 - **Decisions:** D33 ✔ — design in [ADR-0025](adr/0025-income-expense-report.md).
 
-### M8 — Import from the old app
+### M8 — Import from the old app — ✅ done 2026-12-25
 - **Build:** `mymoney-cli import <backup.xml>` reads the old app's own backup file (no
   exporter in 1C) into an empty database, all or nothing - or, after a yes (or
   `--replace`), replaces a database that has data, keeping a copy of it; a small hand-written XML reader;
@@ -673,11 +673,13 @@ report comes last, so it counts refunds and joint expenses correctly and can fil
   validating an import against an independent computation.
 - **Done when:** the full history since 2012 is in MyMoney, the replayed registers match
   every month, and today's balances match the old app.
-  ◐ Built (2026-12-21): the real backup imports in 19 s (Debug) into a new
+  ✔ Built (2026-12-21): the real backup imports in 19 s (Debug) into a new
   database, and the replayed registers match every account at every month end and the
   report every month. Documents that change nothing are skipped, the rest
-  become operations. Still
-  open: comparing today's balances with the old app.
+  become operations.
+  ✔ A fresh backup imported on 2026-12-25: every account's balance equals the old app's.
+  Debts are one balance per person and currency; the old app also splits them by label
+  (ADR-0026, amendment 2026-12-25).
 - **Decisions:** D15 ✔ — design in [ADR-0026](adr/0026-import-from-the-old-app.md).
 
 ### M9 — Ready for daily use on Android
