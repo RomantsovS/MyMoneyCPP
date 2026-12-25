@@ -49,8 +49,13 @@ class ImportCommandTest : public ::testing::Test {
   }
 
   // A file in the test's temporary folder, removed first.
+  // Named after the test, so tests that run at the same time (ctest -j) do
+  // not share files.
   static std::string TempPath(std::string_view name) {
-    std::string path = ::testing::TempDir() + std::string(name);
+    std::string path =
+        ::testing::TempDir() +
+        ::testing::UnitTest::GetInstance()->current_test_info()->name() + "-" +
+        std::string(name);
     std::filesystem::remove(path);
     return path;
   }
